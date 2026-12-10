@@ -31,6 +31,7 @@ Kaoyan_2027_Prep/
 ├── 周计划/YYYY-Www.md        ← /plan_week 写入
 ├── 章节掌握报告/408/[模块]/YYYY-MM-DD-[章节].md  ← /grill 写入
 ├── 资料库/408/gemini_kaoda/**/*.json  ← Voyager 导出收件箱
+├── 资料库/数学一/历年真题_MD/math_zhenti_1987_2026.json  ← 可选：数学历年真题库（/wrong 真题溯源）
 ├── 错题本/[科目]/[章节]/      ← /wrong 写入
 ├── 错题本/_附图/[qid]/       ← 图与源码；Python 生成 .svg / .py / .preview.png
 ├── 知识笔记/                 ← 可选
@@ -199,7 +200,7 @@ Kaoyan_2027_Prep/
 ### 防幻觉硬约束
 
 1. 考频用定性描述（核心高频/中频/低频），禁止伪精确评分
-2. 禁止编造具体真题年份/题号，不确定时写"常见变式包括…"
+2. 禁止凭记忆编造具体真题年份/题号；数学一只有经 `match_math_zhenti.py` 检索并逐字核对 `stem_preview` 后，才可给出对应真题年份、题号与改编点；未命中或本地无真题库时如实说明，不确定时写"常见变式包括…"
 3. `/mock` 出题必须基于已归档错题或档案短板
 4. 不确定的判断标注"经验判断"
 5. 配图同样是幻觉面：图上只画题面给定量与已推出的量，位段表必须写出位宽求和校验，标注要和 `规范解法` 逐字一致（详见「配图规则」）
@@ -218,7 +219,7 @@ Kaoyan_2027_Prep/
 | `init_vault.py` | 初始化 vault，并可注入首次建档信息 | `python3 scripts/init_vault.py [$OBSIDIAN_ROOT] [--school-major 名称] [--target-total 分数] [--exam-date YYYY-MM-DD] [--daily-hours 时长] [--stage 阶段]` |
 | `reset_vault.py` | 重置测试数据；默认保留基础建档信息，`--hard` 彻底清空 | `python3 scripts/reset_vault.py [$OBSIDIAN_ROOT] --yes [--hard] [--include-notes]` |
 | `generate_question_id.py` | 生成题卡主键 | `python3 scripts/generate_question_id.py [来源] [题号/摘要...]` |
-| `create_wrong_card.py` | 新建错题卡，并保留完整题面原文；已配置规范目录的科目会把章节解析为稳定 `chapter_id/chapter_path/chapter_display` | `python3 scripts/create_wrong_card.py [$OBSIDIAN_ROOT] [科目] --chapter [具体章节/叶子节别名] --topic [关键词] --source [来源] --question-id [qid] --question [题面] [--question-number 卷面题号] [--error-type 没思路\|遗忘\|计算失误\|思路偏差\|时间不够] [--options 多行选项] [--option 单个选项] [--status 不会\|半会\|会] [--figure "vault相对路径\|图N：说明"] [--question-figure "..."]` |
+| `create_wrong_card.py` | 新建错题卡，并保留完整题面原文；已配置规范目录的科目会把章节解析为稳定 `chapter_id/chapter_path/chapter_display` | `python3 scripts/create_wrong_card.py [$OBSIDIAN_ROOT] [科目] --chapter [具体章节/叶子节别名] --topic [关键词] --source [来源] --question-id [qid] --question [题面] [--question-number 卷面题号] [--error-type 没思路\|遗忘\|计算失误\|思路偏差\|时间不够] [--options 多行选项] [--option 单个选项] [--status 不会\|半会\|会] [--zhenti-origin 文本] [--figure "vault相对路径\|图N：说明"] [--question-figure "..."]` |
 | `create_figure.py` | 生成并校验配图，返回 `figure_arg`。数学及 408 位置/比例/过程图用 `python`：执行可信绘图源码（定义 `fig`），预渲染 SVG，保留 `.py` 与 `.preview.png`；查看预览再归档。手写 SVG / TikZ / Mermaid 保留原静态校验。详见 [Python 配图参考](references/python-figure-guide.md) | `python3 scripts/create_figure.py [$OBSIDIAN_ROOT] --question-id [qid] --slug [短名] --caption [图N：说明] [--kind python\|svg\|tikz\|mermaid] [--index N] [--width 480] [--source-file PATH] [--allow-fixed-theme] [--dry-run]`（不传源码路径时从 stdin 读；Python dry-run 只查语法） |
 | `scan_due_reviews.py` | 只读扫描到期错题；显式 `--apply-overdue` 才重排超期卡；`--plain` 可把 LaTeX 公式转成更适合 CLI/对话框阅读的文本；`--by-cluster` 额外返回按元技能簇分组并按「每小时清卡数」排序的 `clusters`（到期 > 30 道时必用） | `python3 scripts/scan_due_reviews.py [$OBSIDIAN_ROOT] [--plain] [--by-cluster] [--apply-overdue]` |
 | `check_breakthrough_triggers.py` | 按 chapter_id/topic 汇总近期同考点 ≥3 错、模块得分率 <60% 和连续翻车强信号；不自动开单 | `python3 scripts/check_breakthrough_triggers.py [$OBSIDIAN_ROOT] [--days 3] [--today YYYY-MM-DD]` |
@@ -226,6 +227,7 @@ Kaoyan_2027_Prep/
 | `open_in_obsidian.py` | 把 vault 内文件用 `obsidian://open` 唤到 Obsidian 前台，让用户读渲染好的 LaTeX 原文而不是 CLI 降级文本。vault 根从目标文件向上找 `.obsidian/` 判定，跨子目录也不会错。**macOS 沙箱会拦 `open`（报 `procNotFound`），这条命令必须绕过沙箱执行** | `python3 scripts/open_in_obsidian.py [$OBSIDIAN_ROOT] (--path 文件路径 \| --question-id qid-xxxx) [--background] [--print-only]` |
 | `find_card.py` | 搜索已有错题卡；`question_id` 精确匹配会跨科全库检索，关键词仍只在当前科目下兼容检索 | `python3 scripts/find_card.py [$OBSIDIAN_ROOT] [科目] --question-id [qid] [关键词...] [--legacy-fallback]` |
 | `find_related_cards.py` | 查同元技能的相关题并回写 `### 相关题目` wikilink。数据源是 `错题本/_元技能索引.json`；qid 已在索引里走 `lookup`（同簇兄弟，不足 2 张时按 family 扩一跳），不在索引里走 `predict`（考点词元 + 同叶子章节 + 题面相似度加权，并给出 `suggest_cluster`）。刻意不使用 `error_tags`（该字段在本库 300 张卡上有 539 个标签、529 个只出现一次，无判别力）。写入幂等 | `python3 scripts/find_related_cards.py [$OBSIDIAN_ROOT] --question-id [qid] [--topic 考点] [--chapter 章节] [--question 题面] [--limit 4] [--write] [--backfill] [--dry-run]` |
+| `match_math_zhenti.py` | 数学历年真题溯源、母题改编识别与同源联练推荐。默认读 `资料库/数学一/历年真题_MD/math_zhenti_1987_2026.json`（数一/数二/数三 1987–2026 全量，支持 `--corpus` / `KAOYAN_MATH_ZHENTI_CORPUS` 覆盖；本地无语料时优雅返回 `corpus_available: false`）。采用 LaTeX 规范化 + 全文/数学式/数字骨架三通道 TF-IDF + 同年跨卷同题合并，返回 `origin_candidates`（含 `stem_preview` 供逐字核验）与 `practice_recommendations`（排除母题本体后的可联练对应真题）。加 `--write` 可幂等回写卡片 `### 真题溯源与联练` | `python3 scripts/match_math_zhenti.py [$OBSIDIAN_ROOT] [--question 题面] [--question-id qid-xxxx] [--topic 考点] [--chapter 章节] [--exam all\|数学一\|数学二\|数学三] [--limit 5] [--practice-limit 5] [--corpus PATH] [--write --origin-note 结论 --diff-note 对比] [--dry-run]` |
 | `update_card.py` | 更新错题卡及 consecutive_failures（连续不会+1，半会/会清零，最短间隔仍1天）；`--figure` 可在复习时补图（已有 `### 图示` 追加而不覆盖） | `python3 scripts/update_card.py [路径] --status [不会/半会/会] [--comment 简评] [--question-id qid] [--figure "vault相对路径\|图N：说明"]` |
 | `sync_card_progress.py` | 为旧题卡生成/重建红绿灯区块；幂等，仅改展示，不改历史、状态和排期，默认只预览 | `python3 scripts/sync_card_progress.py [$OBSIDIAN_ROOT] [--apply]` |
 | `update_knowledge_map.py` | 更新知识地图掌握度；推荐通过 `--finding-add` 把卡点结构化写入备注，按真实历史三连绿解决该卡点，复发重新激活；旧间隔阈值参数仅兼容 | `python3 scripts/update_knowledge_map.py [$OBSIDIAN_ROOT] [科目] [关键词] [掌握度] [--finding-add "qid\|YYYY-MM-DD\|描述"] [--keep-legacy-note] [--fold-threshold N] [--mastery-threshold-days N]` |
@@ -393,6 +395,10 @@ OBSIDIAN_ROOT 参数可省略，脚本会读取 `KAOYAN_OBSIDIAN_ROOT` 环境变
 
 **数学一：**
 处理数学题时，先读取 `references/math-coaching.md`，按其中的答疑结构执行；只加载与当前题型相关的部分。
+0. **真题溯源、母题识别与同源联练（必查脚本）**：定稿讲解与建卡前，调用 `match_math_zhenti.py --question [题面] --topic [考点] --chapter [章节]`（自动跨数一/数二/数三 40 年真题库检索并合并同年跨卷同题）。
+   - 若 `corpus_available` 为 `true`：逐字核对 `origin_candidates` 的 `stem_preview` 与本题数学结构（**严禁只凭匹配分或记忆盲报年份题号**），向用户明确讲清三件事：① **真题溯源与母题**：是否源自/改编自某年真题（含数二/数三跨卷母题），具体改了哪些数字、函数、条件或问法；② **本地类似错题**：结合建卡后 `find_related_cards.py` 返回的同元技能兄弟卡；③ **推荐一起练习的对应真题**：从 `practice_recommendations` 精选 3–5 道同母题/同考点真题（优先数一及近十年，标明为什么一起练）。
+   - 建卡时将核验后的溯源结论、改编对比与推荐联练真题 wikilink 通过 `--zhenti-origin` 一并写入 `### 真题溯源与联练`（已有老卡补录可调 `match_math_zhenti.py --question-id [qid] --write --origin-note ... --diff-note ...`）。
+   - 若 `corpus_available` 为 `false`：跳过真题年份溯源，绝不凭记忆编造年份题号。
 1. 答案后讲突破口。从考场初见题目的视角，抓住决定方向的数学结构，按需从条件正推或从目标逆推，核验方法前提，给出第一步具体写什么、这一步如何接近目标。落盘写入「第一步怎么想到」。
 2. 规范解题：完整步骤，关键转折标注定理/性质，优先给考场上最稳的写法；**排版必须分层，不得把“规范解法”挤成一整段长文**
    - 命中配图白名单（积分区域/换序、积分体、曲面与法向量、函数作图、根的个数、二维分布区域等）时，按 `math-coaching.md` 3.5 优先用 Python 生成带标注的静态图或分步图，读 `references/python-figure-guide.md`，查看预览，并在解法里用「见图1（第2步）」引用。立体题先问「2D 投影够不够」

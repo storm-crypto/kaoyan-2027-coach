@@ -30,6 +30,7 @@
       [--knowledge-link 文本]
       [--memory-hook 文本]
       [--check-question 文本]   # 408可用别名 --variant，完整无答案变式
+      [--zhenti-origin 文本]    # 数学一可选：经核验的真题溯源、母题改编对比与推荐联练真题
       [--figure "vault相对路径|图N：说明[|宽度]"]
       [--question-figure "vault相对路径|图N：说明[|宽度]"]
       [--status 不会|半会|会]
@@ -73,6 +74,8 @@ WHITESPACE_RE = re.compile(r"\s+")
 LATEX_SEGMENT_RE = re.compile(r"\$\$.*?\$\$|\$(?!\$).*?(?<!\$)\$", re.S)
 DISPLAY_MATH_SEGMENT_RE = re.compile(r"\$\$.*?\$\$", re.S)
 INLINE_MATH_SEGMENT_RE = re.compile(r"\$[^$]+\$")
+WIKILINK_ALIAS_RE = re.compile(r"\[\[[^|\]]+\|([^\]]+)\]\]")
+WIKILINK_PLAIN_RE = re.compile(r"\[\[([^\]]+)\]\]")
 DISPLAY_BLOCK_DELIM = "$$"
 TAG_VALUE_MAX_LENGTH = 32
 PLACEHOLDER_TOKENS = ("待补充", "待补题干")
@@ -164,6 +167,11 @@ def parse_args() -> Tuple[Path, argparse.Namespace]:
         action="append",
         default=[],
         help="数学一理解检查 / 408完整变式题面（不含答案）；--variant 为别名，408新归档只传一道",
+    )
+    parser.add_argument(
+        "--zhenti-origin",
+        default="",
+        help="数学一可选：经 match_math_zhenti.py 核验的真题溯源、母题改编对比与推荐联练真题，可多行",
     )
     parser.add_argument(
         "--figure",
@@ -377,6 +385,12 @@ def validate_required_detail_fields(subject: str, args: argparse.Namespace) -> N
         )
 
 
+def strip_wikilink_targets(text: str) -> str:
+    """将 Obsidian wikilink 路径替换为其显示文本，避免路径中的下划线或长度干扰正文校验。"""
+    text = WIKILINK_ALIAS_RE.sub(r"\1", text)
+    return WIKILINK_PLAIN_RE.sub(" ", text)
+
+
 def strip_latex_segments(text: str) -> str:
     return LATEX_SEGMENT_RE.sub(" ", text)
 
@@ -416,7 +430,7 @@ def find_unwrapped_math_excerpt(text: str) -> Optional[str]:
     # 这样多行块公式内部的 \int、上下标等不会被误判成“未包裹的裸公式”。
     scrubbed = DISPLAY_MATH_SEGMENT_RE.sub(" ", prose_outside_code(text))
     for original_line in split_nonempty_lines(scrubbed):
-        stripped_line = strip_latex_segments(original_line)
+        stripped_line = strip_latex_segments(strip_wikilink_targets(original_line))
         for pattern in UNWRAPPED_MATH_PATTERNS:
             if pattern.search(stripped_line):
                 return original_line.strip()
@@ -450,6 +464,7 @@ def validate_latex_wrapping(
         ("--knowledge-link", [args.knowledge_link]),
         ("--memory-hook", [args.memory_hook]),
         ("--check-question", list(args.check_question)),
+        ("--zhenti-origin", [args.zhenti_origin]),
     ]
     violations = []
     style_violations = []
@@ -485,13 +500,13 @@ def validate_latex_wrapping(
 
 
 def visual_len(text: str) -> int:
-    """衡量一行的“散文长度”：先去掉 LaTeX 片段再数字符。
+    """衡量一行的“散文长度”：先去掉 LaTeX 片段与 wikilink 路径再数字符。
 
-    长块公式（`\\frac`、`\\int`、反斜杠、花括号都算字符）不应被当成“拥挤”，
+    长块公式（`\\frac`、`\\int`、反斜杠、花括号都算字符）和长 wikilink 路径不应被当成“拥挤”，
     真正要拦的是把多个判断/字段塞进同一行的长散文。所以统一按 strip 掉公式
-    后的可读文本长度来量。
+    与链接路径后的可读文本长度来量。
     """
-    return len(strip_latex_segments(text).strip())
+    return len(strip_latex_segments(strip_wikilink_targets(text)).strip())
 
 
 def count_inline_math_segments(line: str) -> int:
@@ -544,6 +559,7 @@ def validate_readable_layout(subject: str, args: argparse.Namespace) -> None:
             ("--mistake-analysis", args.mistake_analysis),
             ("--pitfall", args.pitfall),
             ("--next-time", args.next_time),
+            ("--zhenti-origin", args.zhenti_origin),
         ] + [("--check-question", q) for q in args.check_question]
         label_fields = [("--point-judgment", args.point_judgment)]
     elif subject == "408":
@@ -626,6 +642,14 @@ def render_figure_section(figure_block: str) -> str:
     return f"### 图示\n{figure_block}\n\n" if figure_block else ""
 
 
+def render_zhenti_origin_section(zhenti_origin: str) -> str:
+    """数学一真题溯源与联练区块；未传入时返回空串，保持向后兼容。"""
+    lines = split_nonempty_lines(zhenti_origin)
+    if not lines:
+        return ""
+    return f"\n### 真题溯源与联练\n{render_bullet_block(lines, '待补充')}\n"
+
+
 def build_math_detail_sections(args: argparse.Namespace, figure_block: str = "") -> str:
     # 图示紧跟「第一步怎么想到」：图就是突破口的可视化，规范解法里可以直接写「见图1」。
     return (
@@ -637,6 +661,7 @@ def build_math_detail_sections(args: argparse.Namespace, figure_block: str = "")
         f"### 易错点\n{render_bullet_block(split_nonempty_lines(args.pitfall), '待补充')}\n\n"
         f"### 下次怎么做\n{render_bullet_block(split_nonempty_lines(args.next_time), '待补充')}\n\n"
         f"### 检查你是否真的懂了\n{render_numbered_block(merge_repeated_lines(args.check_question), '待补充')}\n"
+        f"{render_zhenti_origin_section(args.zhenti_origin)}"
     )
 
 

@@ -16,6 +16,42 @@ from study_ops import parse_today
 
 
 SRS_INTERVALS = {"bad": 1, "half": 3, "g1": 7, "g2": 15}
+MAX_VALID_QUESTION_SEC = 2100  # 35 分钟单题异常值上限
+
+
+def infer_time_budget_sec(subject: str, title: str = "", qid: str = "") -> int:
+    """与 kaoyan-suite.js 一致的各科单题考场耗时红线（秒）。"""
+    sub = (subject or "").lower()
+    qt = f"{title} {qid}".lower()
+    if "408" in sub:
+        if any(k in qt for k in ("大题", "综合", "big")) or any(f"-{n}" in qt for n in range(41, 48)):
+            return 1500
+        if any(k in qt for k in ("单选", "选择", "choice")):
+            return 150
+        return 300
+    if "政" in sub:
+        if any(k in qt for k in ("分析", "大题", "analysis")) or any(f"-{n}" in qt for n in range(34, 39)):
+            return 900
+        return 60
+    if "英" in sub:
+        if any(k in qt for k in ("作文", "写作", "essay")):
+            return 1800
+        if any(k in qt for k in ("阅读", "外刊", "passage")):
+            return 1080
+        return 180
+    # 默认数学一
+    if any(k in qt for k in ("解答", "大题", "证明", "big", "calc")):
+        return 900
+    if any(k in qt for k in ("选", "填", "choice", "fill", "mc")):
+        return 360
+    return 600
+
+
+def evaluate_overtime(subject: str, duration_sec: int, title: str = "", qid: str = "") -> Dict[str, Any]:
+    sec = max(0, int(duration_sec or 0))
+    budget = infer_time_budget_sec(subject, title, qid)
+    valid = 0 < sec <= MAX_VALID_QUESTION_SEC
+    return {"sec": sec, "budget_sec": budget, "valid": valid, "overtime": valid and sec > budget}
 
 SITE_META = {
     "math1_wall_301_state_v1": {
@@ -428,7 +464,7 @@ def _extract_site_events_and_mastery(
                     "title": qid,
                     "res": res,
                     "date": ev_day,
-                    "duration_sec": 0,
+                    "duration_sec": max(0, int(entry.get("durationSec") or entry.get("sec") or 0)),
                     "note": str(entry.get("note") or notes_obj.get(qid) or ""),
                 })
 
@@ -610,6 +646,8 @@ def summarize_web_activity(
     due_by_subject: Dict[str, int] = defaultdict(int)
     due_items: List[Dict[str, Any]] = []
     bad_counter: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    overtime_ok_items: List[Dict[str, Any]] = []
+    period_timed = 0
 
     for storage_key, state in store.items():
         meta = SITE_META[storage_key]
@@ -617,17 +655,33 @@ def summarize_web_activity(
         events, mastery_map, notes_cnt = _extract_site_events_and_mastery(storage_key, state, ref_today)
         overall_notes += notes_cnt
 
-        s_att = s_ok = s_half = s_bad = s_dur = 0
+        s_att = s_ok = s_half = s_bad = s_dur = s_timed = s_ot_ok = 0
         for ev in events:
             ev_day = ev.get("date")
             if ev_day is None or not (start_day <= ev_day <= end_day):
                 continue
             weight = int(ev.get("question_count") or 1)
             s_att += weight
-            s_dur += int(ev.get("duration_sec") or 0)
+            raw_dur = int(ev.get("duration_sec") or 0)
+            ot_eval = evaluate_overtime(subj, raw_dur, ev.get("title", ""), ev.get("qid", ""))
+            if ot_eval["valid"]:
+                s_dur += raw_dur
+                s_timed += 1
             res = ev["res"]
             if res == "ok":
                 s_ok += weight
+                if ot_eval["overtime"]:
+                    s_ot_ok += 1
+                    overtime_ok_items.append({
+                        "subject": subj,
+                        "site_id": meta["site_id"],
+                        "site_label": meta["label"],
+                        "qid": ev["qid"],
+                        "title": ev["title"],
+                        "duration_sec": raw_dur,
+                        "budget_sec": ot_eval["budget_sec"],
+                        "date": ev_day.isoformat(),
+                    })
             elif res == "half":
                 s_half += weight
             elif res == "bad":
@@ -652,12 +706,17 @@ def summarize_web_activity(
             period_half += s_half
             period_bad += s_bad
             period_dur += s_dur
-            sub_bucket = by_subject.setdefault(subj, {"attempts": 0, "ok": 0, "half": 0, "bad": 0, "duration_sec": 0})
+            period_timed += s_timed
+            sub_bucket = by_subject.setdefault(
+                subj, {"attempts": 0, "ok": 0, "half": 0, "bad": 0, "duration_sec": 0, "timed_attempts": 0, "overtime_ok": 0}
+            )
             sub_bucket["attempts"] += s_att
             sub_bucket["ok"] += s_ok
             sub_bucket["half"] += s_half
             sub_bucket["bad"] += s_bad
             sub_bucket["duration_sec"] += s_dur
+            sub_bucket["timed_attempts"] += s_timed
+            sub_bucket["overtime_ok"] += s_ot_ok
             by_site[meta["site_id"]] = {
                 "label": meta["label"],
                 "subject": subj,
@@ -666,6 +725,9 @@ def summarize_web_activity(
                 "half": s_half,
                 "bad": s_bad,
                 "duration_sec": s_dur,
+                "timed_attempts": s_timed,
+                "avg_sec": round(s_dur / s_timed) if s_timed else 0,
+                "overtime_ok": s_ot_ok,
             }
 
         for qid, m in mastery_map.items():
@@ -707,6 +769,12 @@ def summarize_web_activity(
                 "attempts": info["attempts"],
             })
 
+    for sb in by_subject.values():
+        sb["avg_sec"] = round(sb["duration_sec"] / sb["timed_attempts"]) if sb["timed_attempts"] else 0
+
+    for ot in overtime_ok_items[:10]:
+        weak_signals.append({"reason": "web_overtime_ok", **ot})
+
     queue_all = load_wrong_queue(obsidian_root)
     pending_q = [q for q in queue_all if q.get("status", "pending") == "pending"]
     paper_attempts = load_paper_attempts(obsidian_root, start_day=start_day - timedelta(days=7), end_day=end_day)
@@ -720,9 +788,13 @@ def summarize_web_activity(
             "half": period_half,
             "bad": period_bad,
             "duration_sec": period_dur,
+            "timed_attempts": period_timed,
+            "avg_sec": round(period_dur / period_timed) if period_timed else 0,
+            "overtime_ok_count": len(overtime_ok_items),
             "by_subject": by_subject,
             "by_site": by_site,
         },
+        "overtime_ok_items": overtime_ok_items[:20],
         "overall": {
             "done": overall_done,
             "solid": overall_solid,
@@ -760,6 +832,13 @@ def _fmt_duration(sec: int) -> str:
     return f"{mins // 60} 小时 {mins % 60} 分"
 
 
+def _fmt_sec_short(sec: int) -> str:
+    if sec <= 0:
+        return ""
+    m, r = divmod(int(sec), 60)
+    return f"{m}分{r:02d}秒" if m else f"{r}秒"
+
+
 def render_today_web_practice_section(summary: Dict[str, Any]) -> str:
     """渲染 log_progress.py 的「## 网页刷题记录」区块；无今日网页刷题时返回空串。"""
     if not summary.get("available"):
@@ -772,19 +851,32 @@ def render_today_web_practice_section(summary: Dict[str, Any]) -> str:
     half = int(totals.get("half") or 0)
     bad = int(totals.get("bad") or 0)
     dur_txt = _fmt_duration(int(totals.get("duration_sec") or 0))
+    avg_txt = _fmt_sec_short(int(totals.get("avg_sec") or 0))
+    ot_cnt = int(totals.get("overtime_ok_count") or 0)
     acc = (ok / attempts * 100.0) if attempts else 0.0
     overall = summary.get("overall") or {}
+    time_tail = ""
+    if dur_txt:
+        time_tail = f"，网页计时 {dur_txt}" + (f"（均时 {avg_txt}）" if avg_txt else "")
+    if ot_cnt:
+        time_tail += f"，⏱ 做对但超时 **{ot_cnt}** 题"
     lines = [
         "## 网页刷题记录",
-        f"- 今日 11408 刷题网站累计：**{attempts} 题/项**（🟢 {ok} / 🟡 {half} / 🔴 {bad}，独立正确率 {acc:.1f}%）"
-        + (f"，网页计时 {dur_txt}" if dur_txt else ""),
+        f"- 今日 11408 刷题网站累计：**{attempts} 题/项**（🟢 {ok} / 🟡 {half} / 🔴 {bad}，独立正确率 {acc:.1f}%）{time_tail}",
     ]
     for site_id, info in sorted((totals.get("by_site") or {}).items()):
         s_dur = _fmt_duration(int(info.get("duration_sec") or 0))
+        s_avg = _fmt_sec_short(int(info.get("avg_sec") or 0))
+        s_ot = int(info.get("overtime_ok") or 0)
+        extra = []
+        if s_dur:
+            extra.append(f"{s_dur}" + (f"/均{s_avg}" if s_avg else ""))
+        if s_ot:
+            extra.append(f"超时{s_ot}题")
         lines.append(
             f"- {info['label']}（{info['subject']}）：{info['attempts']} 题"
             f"（🟢{info['ok']} / 🟡{info['half']} / 🔴{info['bad']}）"
-            + (f" · {s_dur}" if s_dur else "")
+            + (f" · {' · '.join(extra)}" if extra else "")
         )
     due_cnt = int(overall.get("due") or 0)
     q_cnt = int((summary.get("pending_wrong_queue") or {}).get("count") or 0)
@@ -804,17 +896,24 @@ def render_recap_web_section(summary: Dict[str, Any]) -> str:
     ok = int(totals.get("ok") or 0)
     half = int(totals.get("half") or 0)
     bad = int(totals.get("bad") or 0)
+    dur_txt = _fmt_duration(int(totals.get("duration_sec") or 0))
+    ot_cnt = int(totals.get("overtime_ok_count") or 0)
     acc = (ok / attempts * 100.0) if attempts else 0.0
     overall = summary.get("overall") or {}
     lines = [
         "## 网页刷题统计（11408 网站同步）",
-        f"- 周期刷题总量：**{attempts} 题/项**（🟢 {ok} / 🟡 {half} / 🔴 {bad}，正确率 {acc:.1f}%）",
+        f"- 周期刷题总量：**{attempts} 题/项**（🟢 {ok} / 🟡 {half} / 🔴 {bad}，正确率 {acc:.1f}%）"
+        + (f" · 网页计时 {dur_txt}" if dur_txt else "")
+        + (f" · ⏱ 做对但超时 **{ot_cnt}** 题" if ot_cnt else ""),
         f"- 全站累计：已做 **{overall.get('done', 0)}** · 3绿稳固 **{overall.get('solid', 0)}** · 当前到期 **{overall.get('due', 0)}** · 离线笔记 **{overall.get('notes', 0)}**",
     ]
     for subj, info in sorted((totals.get("by_subject") or {}).items()):
         s_acc = (info["ok"] / info["attempts"] * 100.0) if info["attempts"] else 0.0
+        s_avg = _fmt_sec_short(int(info.get("avg_sec") or 0))
+        s_ot = int(info.get("overtime_ok") or 0)
+        tail = (f"，均时 {s_avg}" if s_avg else "") + (f"，做对超时 {s_ot} 题" if s_ot else "")
         lines.append(
-            f"- {subj}：{info['attempts']} 题（🟢{info['ok']} / 🟡{info['half']} / 🔴{info['bad']}，正确率 {s_acc:.1f}%）"
+            f"- {subj}：{info['attempts']} 题（🟢{info['ok']} / 🟡{info['half']} / 🔴{info['bad']}，正确率 {s_acc:.1f}%{tail}）"
         )
     return "\n".join(lines)
 

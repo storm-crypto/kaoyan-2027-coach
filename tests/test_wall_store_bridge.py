@@ -3,7 +3,7 @@ import json
 from datetime import date
 
 from helpers import run_script
-from wall_store_bridge import compute_three_green_mastery, summarize_web_activity
+from wall_store_bridge import compute_three_green_mastery, evaluate_overtime, summarize_web_activity
 
 
 def _write_wall_key(vault_root, key, inner_obj):
@@ -123,3 +123,25 @@ def test_summarize_multi_site_activity_and_integrations(sample_archive, vault_ro
     assert recap["web_practice_attempts"] >= 6
     recap_md = open(recap["path"], encoding="utf-8").read()
     assert "## 网页刷题统计（11408 网站同步）" in recap_md
+
+
+def test_overtime_ok_detection_and_outlier_cap(vault_root):
+    # Math choice redline = 360s, outlier cap = 2100s
+    assert evaluate_overtime("数学一", 420, "选择题第1题")["overtime"] is True
+    assert evaluate_overtime("数学一", 200, "选择题第1题")["overtime"] is False
+    assert evaluate_overtime("数学一", 5000, "选择题第1题")["valid"] is False
+
+    _write_wall_key(vault_root, "lilin880_27_math1_wall_v1", {
+        "records": {
+            "ch01-mc01": {"status": "ok", "note": "", "history": []},
+            "ch01-mc02": {"status": "ok", "note": "", "history": []},
+        },
+        "logs": [
+            {"qid": "ch01-mc01", "status": "ok", "date": "2026-12-23", "durationSec": 480, "title": "选择题 mc01"},
+            {"qid": "ch01-mc02", "status": "ok", "date": "2026-12-23", "durationSec": 4200, "title": "选择题 mc02"},  # outlier ignored
+        ],
+    })
+    summary = summarize_web_activity(vault_root, date(2026, 12, 23), date(2026, 12, 23), today=date(2026, 12, 23))
+    assert summary["period_totals"]["overtime_ok_count"] == 1
+    assert summary["period_totals"]["avg_sec"] == 480
+    assert any(s["reason"] == "web_overtime_ok" and s["qid"] == "ch01-mc01" for s in summary["weak_signals"])

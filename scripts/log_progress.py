@@ -29,6 +29,10 @@ from today_wrong_ops import (
     scan_today_review_stats,
     scan_today_wrong_cards,
 )
+from wall_store_bridge import (
+    render_today_web_practice_section,
+    summarize_web_activity,
+)
 
 
 def parse_args():
@@ -156,6 +160,7 @@ def render_log_content(
     today_wrong_section="",
     review_effectiveness_section="",
     today_notes_section="",
+    web_practice_section="",
 ):
     coach_note = args.coach_note or "今天有沉淀，明天继续围绕最卡的那 1 个点做收口。"
     hours = args.hours or "未记录"
@@ -185,6 +190,9 @@ def render_log_content(
         render_scores(args.score),
         "",
     ])
+    if web_practice_section:
+        sections.append(web_practice_section)
+        sections.append("")
     if review_effectiveness_section:
         sections.append(review_effectiveness_section)
         sections.append("")
@@ -455,6 +463,9 @@ def main():
     notes_missing = count_missing_created(Path(obsidian_root))
     today_notes_section = render_today_notes_section(today_notes, notes_missing)
 
+    web_summary = summarize_web_activity(Path(obsidian_root), log_day, log_day, today=log_day)
+    web_practice_section = render_today_web_practice_section(web_summary)
+
     atomic_write(
         output_path,
         render_log_content(
@@ -463,6 +474,7 @@ def main():
             today_wrong_section,
             review_effectiveness_section,
             today_notes_section,
+            web_practice_section,
         ),
     )
 
@@ -497,7 +509,7 @@ def main():
                 updated_sections.append(section_name)
         atomic_write(archive_path, updated_archive)
 
-    print(json.dumps({
+    out_payload = {
         "path": str(output_path),
         "date": log_day.isoformat(),
         "merged": merged,
@@ -533,7 +545,19 @@ def main():
                 for n in today_notes
             ],
         },
-    }, ensure_ascii=False, indent=2))
+    }
+    if web_summary.get("available"):
+        out_payload["web_practice"] = {
+            "attempts": web_summary["period_totals"]["attempts"],
+            "ok": web_summary["period_totals"]["ok"],
+            "half": web_summary["period_totals"]["half"],
+            "bad": web_summary["period_totals"]["bad"],
+            "duration_sec": web_summary["period_totals"]["duration_sec"],
+            "by_subject": web_summary["period_totals"]["by_subject"],
+            "overall_due": web_summary["overall"]["due"],
+            "pending_wrong_queue": web_summary["pending_wrong_queue"]["count"],
+        }
+    print(json.dumps(out_payload, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

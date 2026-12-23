@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """每日 6 点 AI 调用方的唯一上下文入口；输出候选池与档案事实摘要。"""
 import argparse
+from datetime import timedelta
 import json
 import subprocess
 
@@ -9,6 +10,7 @@ from build_daily_plan import build_candidate_pool
 from env_util import json_error, resolve_obsidian_root
 from load_context import build_archive_summary
 from study_ops import parse_today
+from wall_store_bridge import has_web_suite_data, summarize_web_activity
 
 
 def main() -> None:
@@ -25,6 +27,8 @@ def main() -> None:
         archive_daily_plan(root, today)
         context = build_candidate_pool(root, today, args.available_hours, archive_text)
         context['archive_summary'] = build_archive_summary(root, today, archive_text)
+        if has_web_suite_data(root):
+            context['web_suite'] = summarize_web_activity(root, today - timedelta(days=2), today, today=today)
         print(json.dumps(context, ensure_ascii=False, indent=2, allow_nan=False))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         json_error(str(exc))

@@ -51,6 +51,7 @@ from note_scan import (
 )
 from study_ops import PLAN_SUBJECTS, format_hours, parse_today
 from duration_parser import parse_logged_hours
+from wall_store_bridge import render_recap_web_section, summarize_web_activity
 
 HISTORY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) - (不会|半会|会) -", re.M)
 LEGACY_SCORE_SECTION_RE = re.compile(
@@ -1180,10 +1181,14 @@ def generate_recap(obsidian_root, target_date, period, force=False):
         mapping["coverage_stats"] = coverage_block
 
     content = render_recap(load_template_markdown(template_name), mapping)
+    web_summary = summarize_web_activity(Path(obsidian_root), start, end, today=target_date)
+    web_section = render_recap_web_section(web_summary)
+    if web_section:
+        content = content.rstrip() + "\n\n" + web_section + "\n"
 
     atomic_write(output_path, content)
 
-    return {
+    result = {
         "path": str(output_path),
         "period": period,
         "label": label,
@@ -1198,6 +1203,9 @@ def generate_recap(obsidian_root, target_date, period, force=False):
         "only_drilling_count": len(cross_signals["only_drilling"]),
         "only_theory_count": len(cross_signals["only_theory"]),
     }
+    if web_summary.get("available") and web_summary["period_totals"]["attempts"] > 0:
+        result["web_practice_attempts"] = web_summary["period_totals"]["attempts"]
+    return result
 
 
 def main():

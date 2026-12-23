@@ -12,6 +12,7 @@ from env_util import json_error, resolve_obsidian_root
 from paper_wrong_questions import query_wrong_questions
 from score_record_lib import collect_score_records
 from study_ops import iter_review_cards, parse_today
+from wall_store_bridge import has_web_suite_data, summarize_web_activity
 
 
 def structured_topic(fields):
@@ -126,6 +127,10 @@ def check_triggers(root, today, days=3):
         result['strong_signals'] = signals
     if unmapped:
         result["unmapped"] = unmapped
+    if has_web_suite_data(root):
+        web_summary = summarize_web_activity(root, start, today, today=today)
+        if web_summary.get("weak_signals"):
+            result["web_weak_signals"] = web_summary["weak_signals"]
     return result
 
 

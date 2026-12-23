@@ -19,6 +19,7 @@ from archive_ops import (
 from constants import LOAD_COUNTDOWN_WINDOW_DAYS, LOAD_DUE_BACKLOG_WARNING_THRESHOLD, SCORE_SUBJECTS
 from env_util import resolve_obsidian_root
 from study_ops import count_due_reviews, parse_today
+from wall_store_bridge import has_web_suite_data, summarize_web_activity
 
 
 class LatestLogInfo(TypedDict):
@@ -443,7 +444,8 @@ def main() -> None:
     stage_summary = build_stage_summary(stage, daily_hours, latest_log, recent_update)
     days_until_exam = (exam_day - today).days if exam_day is not None else None
 
-    print(json.dumps({
+    md = build_markdown(today, stage_summary, days_until_exam, priorities, risks, first_step, warnings, latest_log, latest_report)
+    payload = {
         "archive_path": str(archive_path),
         "today": today.isoformat(),
         "current_stage": stage_summary,
@@ -458,8 +460,33 @@ def main() -> None:
         "due_total": due_total,
         "latest_log_path": latest_log["path"] if latest_log else None,
         "latest_report_path": latest_report["path"] if latest_report else None,
-        "markdown": build_markdown(today, stage_summary, days_until_exam, priorities, risks, first_step, warnings, latest_log, latest_report),
-    }, ensure_ascii=False, indent=2))
+        "markdown": md,
+    }
+    if has_web_suite_data(obsidian_root):
+        web_summary = summarize_web_activity(obsidian_root, today - timedelta(days=6), today, today=today, due_limit=10)
+        q_cnt = web_summary["pending_wrong_queue"]["count"]
+        w_due = web_summary["overall"]["due"]
+        w_att = web_summary["period_totals"]["attempts"]
+        payload["web_suite"] = {
+            "recent_7d_attempts": w_att,
+            "overall_done": web_summary["overall"]["done"],
+            "overall_solid": web_summary["overall"]["solid"],
+            "overall_due": w_due,
+            "due_by_subject": web_summary["overall"]["due_by_subject"],
+            "pending_wrong_queue_count": q_cnt,
+            "pending_wrong_queue": web_summary["pending_wrong_queue"]["items"],
+            "recent_paper_attempts": len(web_summary["recent_paper_attempts"]),
+        }
+        extra_lines = [
+            "",
+            "## 11408 刷题网站联动",
+            f"- 近 7 天刷题 {w_att} 题/项 · 全站到期复刷 {w_due} 题 · 待讲错题队列 {q_cnt} 题",
+        ]
+        if q_cnt > 0:
+            extra_lines.append("- 发送 `/wrong queue` 即可直接批量处理网站送入的待讲错题。")
+        payload["markdown"] = md.rstrip() + "\n" + "\n".join(extra_lines) + "\n"
+
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

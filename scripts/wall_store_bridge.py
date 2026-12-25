@@ -66,6 +66,12 @@ SITE_META = {
         "subject": "数学一",
         "kind": "practice_wall",
     },
+    "lzy24_math1_wall_v1": {
+        "site_id": "lzy24",
+        "label": "24李正元复习全书题墙",
+        "subject": "数学一",
+        "kind": "practice_wall",
+    },
     "lyf900_math1_wall_v1": {
         "site_id": "lyf900",
         "label": "李艳芳900题墙",

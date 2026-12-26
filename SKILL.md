@@ -97,7 +97,7 @@ Kaoyan_2027_Prep/
 ### 科目专项参考路由
 
 处理具体学科题目、答疑或训练时，按科目加载对应参考：
-- **数学一**：[math-coaching.md](references/math-coaching.md) + [python-figure-guide.md](references/python-figure-guide.md)（需要配图时）
+- **数学一**：[math-coaching.md](references/math-coaching.md)（高 ROI 数学思维与解题决策框架 + `题卡`/`思维训练`/`节总结` 专项模式）+ [python-figure-guide.md](references/python-figure-guide.md)（需要配图时）
 - **408**：[408-coaching.md](references/408-coaching.md) + [408-laotang-outline.md](references/408-laotang-outline.md)（严格按老汤大纲节名）+ [408-answer-templates.md](references/408-answer-templates.md)（仅综合大题）+ [408-python-figure-guide.md](references/408-python-figure-guide.md)（需要配图时）
 - **英语一**：[english-coaching.md](references/english-coaching.md)（阅读/翻译/完形/新题型/大小作文改写闭环 + 外刊精读联动）
 - **政治**：[politics-coaching.md](references/politics-coaching.md)（选择题红线辨析 + 材料分析题采分框架 + 97 挖空卡/真题联动）

@@ -98,7 +98,7 @@ MAX_SINGLE_LINE_FORMAL_SOLUTION_LENGTH = 80
 MAX_FORMAL_INLINE_SEGMENTS_PER_LINE = 3
 MAX_SINGLE_LINE_FORMAL_RAW_LENGTH = 140
 # 考点判断/考点定位 里若把多个字段塞进同一行，就属于拥挤；这些是结构化字段标签。
-STRUCTURED_POINT_LABELS = ("题型", "章节", "考点", "难度", "考频", "突破口")
+STRUCTURED_POINT_LABELS = ("题型定位", "题型", "章节", "考点", "难度", "考频", "关键题眼", "核心障碍", "突破口")
 
 
 SUBJECT_MAP = {
@@ -172,6 +172,11 @@ def parse_args() -> Tuple[Path, argparse.Namespace]:
         "--zhenti-origin",
         default="",
         help="数学一可选：经 match_math_zhenti.py 核验的真题溯源、母题改编对比与推荐联练真题，可多行",
+    )
+    parser.add_argument(
+        "--site-ref",
+        default="",
+        help="可选：11408 刷题网站题号引用，格式 site_key:site_qid，写入 frontmatter 以支持双向同步",
     )
     parser.add_argument(
         "--figure",
@@ -271,6 +276,117 @@ def clean_bullet_line(line: str) -> str:
 def render_bullet_block(lines: Sequence[str], fallback: str, *, normalize_markers: bool = True) -> str:
     items = list(lines) or [fallback]
     return "\n".join(f"- {clean_bullet_line(line) if normalize_markers else line}" for line in items)
+
+
+def _has_rich_markdown_structure(text: str) -> bool:
+    """判断是否包含标题、表格、引用块、代码围栏或独立块公式。"""
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if stripped == DISPLAY_BLOCK_DELIM:
+            return True
+        if re.match(r"^#{2,6}\s+", stripped):
+            return True
+        if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+            return True
+        if stripped.startswith(">"):
+            return True
+        if re.match(r"^(?:`{3,}|~{3,})", stripped):
+            return True
+    return False
+
+
+def render_math_structured_block(text: str, fallback: str) -> str:
+    """数学详解结构化区块渲染器（完全向后兼容）。
+
+    - 普通纯文本/列表输入 → 沿用 render_bullet_block，保证旧调用与单测输出 100% 一致。
+    - 包含子标题（####）、Markdown 表格（如六维思维反应表）、块公式（$$...$$）、
+      引用块（> 思维口令）或代码围栏（```mermaid）时 → 保留结构化 Markdown 版式，
+      确保表格行、块公式、代码围栏、列表组内部连续（单 \\n），不同块之间留一个空行。
+    """
+    if not has_nonempty_text(text):
+        return f"- {fallback}"
+    if not _has_rich_markdown_structure(text):
+        return render_bullet_block(split_nonempty_lines(text), fallback)
+
+    units: List[str] = []
+    buf: List[str] = []
+    mode = ""  # "", "math", "fence", "table", "quote", "list"
+    fence_marker = ""
+
+    def flush_buf() -> None:
+        nonlocal buf, mode
+        if buf:
+            units.append("\n".join(buf))
+            buf = []
+        mode = ""
+
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+
+        if mode == "fence":
+            buf.append(raw_line.rstrip())
+            if re.fullmatch(re.escape(fence_marker[0]) + "{" + str(len(fence_marker)) + r",}[ \t]*", stripped):
+                flush_buf()
+                fence_marker = ""
+            continue
+
+        if mode == "math":
+            if stripped == DISPLAY_BLOCK_DELIM:
+                buf.append(DISPLAY_BLOCK_DELIM)
+                flush_buf()
+            elif stripped:
+                buf.append(stripped)
+            continue
+
+        if not stripped:
+            flush_buf()
+            continue
+
+        fence_m = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence_m:
+            flush_buf()
+            mode = "fence"
+            fence_marker = fence_m.group(1)
+            buf = [raw_line.rstrip()]
+            continue
+
+        if stripped == DISPLAY_BLOCK_DELIM:
+            flush_buf()
+            mode = "math"
+            buf = [DISPLAY_BLOCK_DELIM]
+            continue
+
+        if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+            if mode != "table":
+                flush_buf()
+                mode = "table"
+            buf.append(stripped)
+            continue
+
+        if stripped.startswith(">"):
+            if mode != "quote":
+                flush_buf()
+                mode = "quote"
+            buf.append(stripped)
+            continue
+
+        if re.match(r"^(?:[-*+]\s+|\d+[\.\)]\s+)", stripped):
+            if mode != "list":
+                flush_buf()
+                mode = "list"
+            buf.append(raw_line.rstrip())
+            continue
+
+        flush_buf()
+        units.append(stripped)
+
+    if mode == "math":
+        # `$$` 未闭合时保守退回原非空行，不丢内容
+        return "\n".join(split_nonempty_lines(text))
+    flush_buf()
+    return "\n\n".join(units) if units else f"- {fallback}"
 
 
 def render_preserved_markdown_block(text: str, fallback: str) -> str:
@@ -530,6 +646,9 @@ def count_structured_labels(line: str) -> int:
 
 def find_overlong_detail_line(field_name: str, text: str) -> Optional[str]:
     for line in split_nonempty_lines(prose_outside_code(text)):
+        # Markdown 表格行（如六维思维反应表）按列排布，不按单行散文拥挤拦截。
+        if line.startswith("|") and line.endswith("|") and line.count("|") >= 2:
+            continue
         if visual_len(line) > MAX_DETAIL_LINE_LENGTH:
             return f"{field_name}: {line}"
     return None
@@ -654,12 +773,12 @@ def build_math_detail_sections(args: argparse.Namespace, figure_block: str = "")
     # 图示紧跟「第一步怎么想到」：图就是突破口的可视化，规范解法里可以直接写「见图1」。
     return (
         f"### 考点判断\n{render_bullet_block(split_nonempty_lines(args.point_judgment), '待补充')}\n\n"
-        f"### 第一步怎么想到\n{render_bullet_block(split_nonempty_lines(args.first_step), '待补充')}\n\n"
+        f"### 第一步怎么想到\n{render_math_structured_block(args.first_step, '待补充')}\n\n"
         f"{render_figure_section(figure_block)}"
         f"### 规范解法\n{render_markdown_block(args.formal_solution, '待补充')}\n\n"
         f"### 错因定位\n{render_bullet_block(split_nonempty_lines(args.mistake_analysis), '待补充')}\n\n"
-        f"### 易错点\n{render_bullet_block(split_nonempty_lines(args.pitfall), '待补充')}\n\n"
-        f"### 下次怎么做\n{render_bullet_block(split_nonempty_lines(args.next_time), '待补充')}\n\n"
+        f"### 易错点\n{render_math_structured_block(args.pitfall, '待补充')}\n\n"
+        f"### 下次怎么做\n{render_math_structured_block(args.next_time, '待补充')}\n\n"
         f"### 检查你是否真的懂了\n{render_numbered_block(merge_repeated_lines(args.check_question), '待补充')}\n"
         f"{render_zhenti_origin_section(args.zhenti_origin)}"
     )
@@ -865,6 +984,9 @@ def main() -> None:
         frontmatter["question_number"] = str(number)
     if args.error_type:
         frontmatter["error_type"] = args.error_type
+    if args.site_ref.strip():
+        frontmatter["site_ref"] = args.site_ref.strip()
+        key_order.append("site_ref")
     if subject == "408":
         frontmatter["question_type"] = args.question_type
 
@@ -894,6 +1016,7 @@ def main() -> None:
         "chapter_path": chapter_resolution.chapter_path,
         "topic": args.topic.strip(),
         "question_id": args.question_id,
+        "site_ref": args.site_ref.strip() or None,
         "question_number": number,
         "error_type": args.error_type,
         "question_type": args.question_type if subject == "408" else None,

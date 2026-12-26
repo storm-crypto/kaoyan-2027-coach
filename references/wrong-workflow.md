@@ -9,7 +9,7 @@
 
 ### `/wrong queue` 批处理模式
 1. 运行 `python3 scripts/wrong_queue_ops.py [$OBSIDIAN_ROOT] list --status pending` 读取网站一键送入 `学习数据/wrong_queue.json` 的待讲错题（包含完整题干、选项、标准答案、来源、章节、`site_key`、`site_qid`、错选与笔记）。
-2. 先列出待讲队列清单（序号、科目、来源、简短题干），默认从第 1 题或用户指定序号开始逐题深度讲解并按下方流程建卡；建卡时若存在 `site_key` 与 `site_qid`，将 `site_ref`（格式 `site_key:site_qid`）记录在卡片或归档信息中。
+2. 先列出待讲队列清单（序号、科目、来源、简短题干），默认从第 1 题或用户指定序号开始逐题深度讲解并按下方流程建卡；建卡时若存在 `site_key` 与 `site_qid`，通过 `--site-ref "site_key:site_qid"` 写入 frontmatter，打通网站与 Obsidian 双向追踪。若用户在网页端已粘贴过 AI 解析（已带入 `error_hint`），直接核验并吸收其有效推演，重点补全配图、真题溯源、错因定位与元技能串联，避免重复劳动。
 3. 每道题归档完成后，调用 `python3 scripts/wrong_queue_ops.py [$OBSIDIAN_ROOT] done --id [queue_id] --qid [qid] --card-path [rel_path]` 标记为已入库。
 
 ---
@@ -73,7 +73,8 @@
 
 - **数学一**（先读 [math-coaching.md](math-coaching.md)）：
   0. 定稿与建卡前必跑 `match_math_zhenti.py --question [题面] --topic [考点] --chapter [章节]`，逐字核对 `stem_preview`，向用户讲清：① 真题溯源与改编点；② 本地同簇错题；③ 推荐联练的 3–5 道对应真题（写入 `--zhenti-origin`）。
-  1. 先独立成行给最终答案 → 突破口（写入「第一步怎么想到」）→ 分步/分类规范解法（短段 + 独立块公式）→ 错因定位 → 迁移总结 → 按卡点追问。
+  1. 按「高 ROI 数学思维与解题决策」结构讲解并落盘：先独立成行给最终答案 → **① 审题与题眼**（写入 `--point-judgment`：题型定位/章节/考点/难度/考频/关键题眼/核心障碍）→ **② 思维推演**（写入 `--first-step`：未知答案视角，按需用 `#### A. 条件正推` / `#### B. 目标逆推` / `#### C. 方法决策`，讲清构造来源）→ **配图**（命中 16 题型白名单必画 Python/Mermaid 图，传 `--figure`）→ **③ 规范解法**（写入 `--formal-solution`：分步/分类 + 独立块公式 + 关键转折 + 按需受阻破局）→ **错因定位**（`--mistake-analysis`）→ **④ 思维沉淀**（适用边界与易混方法判据写 `--pitfall`；典型题六维思维反应表 + 思维口令或特殊题单题吸收写 `--next-time`）→ 按卡点追问（`--check-question`）。
+  2. 支持用户主动触发三种数学专项训练模式：**「题卡」**（极简四点复习卡）、**「思维训练」**（不提示方法的结构迁移题与思维断点纠偏）、**「节总结」**（7 问章节题型识别与解题决策网络）。
 - **408**（先读 [408-coaching.md](408-coaching.md)）：
   - 严格走 V3 五模块自适应复盘与老汤大纲节名；新题可先跑 `match_subject_zhenti.py 408 --query [关键词]` 关联历年 408 同源真题与老汤教材页码。
   - 原题先归档、变式判卷后再用 `update_408_reflection.py` 补反馈和四字段记忆卡（仅补正文不触发 SRS 计数）；出完单条件无提示变式立即停下等作答。

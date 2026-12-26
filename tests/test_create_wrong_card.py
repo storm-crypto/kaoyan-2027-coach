@@ -1165,3 +1165,102 @@ def test_render_bullet_and_numbered_blocks_strip_redundant_markers():
 
     numbered_res = render_numbered_block(["1. 为什么", "2. 2. 怎么做", "第三问"], "待补充")
     assert numbered_res == "1. 为什么\n2. 怎么做\n3. 第三问"
+
+
+def test_math_card_preserves_high_roi_thinking_table_subheadings_mermaid_and_site_ref(vault_root):
+    """数学一新思维结构：分段推演 + 六维思维反应表 + Mermaid 方法树 + site_ref 应完整保留且不破坏渲染。"""
+    first_step = (
+        "#### A. 条件正推\n"
+        "- 题面给出连续函数 $f(x)$ 与积分上限形式。\n"
+        "#### B. 目标逆推\n"
+        "- 要证存在 $\\xi$ 使 $f(\\xi)=0$，需构造原函数 $F(x)$ 并套用罗尔定理。\n"
+        "$$\n"
+        "F(x)=\\int_0^x f(t)\\,dt\n"
+        "$$\n"
+        "#### C. 方法决策\n"
+        "- 优先用罗尔定理，前提是闭区间连续、开区间可导且两端点相等。"
+    )
+    pitfall = (
+        "```mermaid\n"
+        "flowchart TD\n"
+        "  A{目标含导数零点?} -->|是| B[优先罗尔定理]\n"
+        "  A -->|否| C[考虑介值定理]\n"
+        "```\n"
+        "- 使用罗尔定理前必须核验 $F(a)=F(b)$。"
+    )
+    next_time = (
+        "| 思维环节 | 应当形成的反应 |\n"
+        "| --- | --- |\n"
+        "| 识别信号 | 看到变上限积分与零点存在性 |\n"
+        "| 条件核验 | 确认被积函数连续以保证变上限积分可导 |\n"
+        "| 稳定起手 | 设 $F(x)=\\int_0^x f(t)\\,dt$ 验证端点值 |\n\n"
+        "> 思维口令：“看到零点证明配积分等式，先检查连续性，联想到罗尔定理，优先从构造变上限原函数切入，注意核验两端点相等。”"
+    )
+    rc, out, err = run_script("create_wrong_card.py", [
+        str(vault_root),
+        "数学一",
+        "--chapter", "罗尔定理",
+        "--topic", "变上限积分罗尔构造",
+        "--source", "27李林880题",
+        "--question-id", "qid-998877665544",
+        "--site-ref", "lilin880_27_math1_wall_v1:ch03-t1-q01",
+        "--question", "设 $f(x)$ 在 $[0,1]$ 上连续且 $\\int_0^1 f(x)\\,dx=0$，证明存在 $\\xi\\in(0,1)$ 使 $f(\\xi)=0$。",
+        "--point-judgment",
+        "题型定位：中值存在性证明\n"
+        "章节：微分中值定理\n"
+        "考点：变上限积分、罗尔定理\n"
+        "难度：简单\n"
+        "考频：核心高频\n"
+        "关键题眼：积分值为零与函数零点之间的原函数桥梁\n"
+        "核心障碍：如何自然构造出两端点相等的辅助函数",
+        "--first-step", first_step,
+        "--formal-solution",
+        "#### 步骤 1：构造变上限辅助函数\n"
+        "令 $F(x)=\\int_0^x f(t)\\,dt$，由连续性知 $F'(x)=f(x)$。\n"
+        "$$\n"
+        "F(0)=0,\\qquad F(1)=\\int_0^1 f(t)\\,dt=0.\n"
+        "$$\n"
+        "#### 步骤 2：套用罗尔定理\n"
+        "故存在 $\\xi\\in(0,1)$ 使 $F'(\\xi)=f(\\xi)=0$。",
+        "--mistake-analysis", "卡在没有把积分条件转成端点相等。",
+        "--pitfall", pitfall,
+        "--next-time", next_time,
+        "--check-question", "若把条件改成 $\\int_0^1 xf(x)\\,dx=0$，辅助函数要怎么改？",
+        "--today", "2026-12-25",
+    ])
+    assert rc == 0, out + err
+    res = json.loads(out)
+    assert res["site_ref"] == "lilin880_27_math1_wall_v1:ch03-t1-q01"
+    content = Path(res["path"]).read_text(encoding="utf-8")
+    fm, _, _ = parse_frontmatter(content)
+    assert fm["site_ref"] == "lilin880_27_math1_wall_v1:ch03-t1-q01"
+    assert "- 题型定位：中值存在性证明" in content
+    assert "- 关键题眼：积分值为零与函数零点之间的原函数桥梁" in content
+    first_block = extract_heading_block(content, "第一步怎么想到", level=3)
+    assert "#### A. 条件正推" in first_block
+    assert "- ####" not in first_block
+    assert "$$\nF(x)=\\int_0^x f(t)\\,dt\n$$" in first_block
+    pitfall_block = extract_heading_block(content, "易错点", level=3)
+    assert "```mermaid\nflowchart TD" in pitfall_block
+    next_block = extract_heading_block(content, "下次怎么做", level=3)
+    assert "| 思维环节 | 应当形成的反应 |\n| --- | --- |\n| 识别信号 |" in next_block
+    assert not any(ln.lstrip().startswith("- |") for ln in next_block.splitlines())
+    assert "> 思维口令：" in next_block
+
+
+def test_point_judgment_rejects_crammed_new_high_roi_labels(vault_root):
+    """新字段标签（题型定位/关键题眼/核心障碍）挤在同一行时同样应被拒绝。"""
+    rc, out, _ = run_script("create_wrong_card.py", [
+        str(vault_root),
+        "数学一",
+        "--chapter", "数列极限",
+        "--topic", "新字段挤同行",
+        "--source", "李林",
+        "--question-id", "qid-554433221100",
+        "--question", "求该数列的极限。",
+        *required_detail_args("数学一"),
+        "--point-judgment", "题型定位：数列极限。关键题眼：递推单调。核心障碍：找上界。",
+        "--today", "2026-12-25",
+    ])
+    assert rc == 1
+    assert "排版过密" in json.loads(out)["message"]

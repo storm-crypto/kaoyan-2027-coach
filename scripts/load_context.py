@@ -467,21 +467,42 @@ def main() -> None:
         q_cnt = web_summary["pending_wrong_queue"]["count"]
         w_due = web_summary["overall"]["due"]
         w_att = web_summary["period_totals"]["attempts"]
+        w_dur = int(web_summary["period_totals"].get("duration_sec") or 0)
+        w_ot_ok = int(web_summary["period_totals"].get("overtime_ok_count") or 0)
+        ledger = web_summary.get("time_ledger") or {}
+        top_ch = [r for r in (ledger.get("period_by_chapter") or []) if int(r.get("duration_sec") or 0) > 0][:5]
+        if not top_ch:
+            top_ch = [r for r in (ledger.get("overall_by_chapter") or []) if int(r.get("duration_sec") or 0) > 0][:5]
         payload["web_suite"] = {
             "recent_7d_attempts": w_att,
+            "recent_7d_duration_sec": w_dur,
+            "recent_7d_overtime_ok": w_ot_ok,
             "overall_done": web_summary["overall"]["done"],
             "overall_solid": web_summary["overall"]["solid"],
             "overall_due": w_due,
+            "overall_duration_sec": int(ledger.get("overall_duration_sec") or 0),
             "due_by_subject": web_summary["overall"]["due_by_subject"],
+            "top_time_chapters": top_ch,
             "pending_wrong_queue_count": q_cnt,
             "pending_wrong_queue": web_summary["pending_wrong_queue"]["items"],
             "recent_paper_attempts": len(web_summary["recent_paper_attempts"]),
         }
+        dur_tail = ""
+        if w_dur > 0:
+            mins = max(1, round(w_dur / 60))
+            dur_str = f"{mins // 60}小时{mins % 60}分" if mins >= 60 else f"{mins}分钟"
+            dur_tail = f" · 网页计时 {dur_str}" + (f"（做对超时 {w_ot_ok} 题）" if w_ot_ok else "")
         extra_lines = [
             "",
             "## 11408 刷题网站联动",
-            f"- 近 7 天刷题 {w_att} 题/项 · 全站到期复刷 {w_due} 题 · 待讲错题队列 {q_cnt} 题",
+            f"- 近 7 天刷题 {w_att} 题/项{dur_tail} · 全站到期复刷 {w_due} 题 · 待讲错题队列 {q_cnt} 题",
         ]
+        if top_ch:
+            ch_brief = "；".join(
+                f"{r['module']}·{r['chapter']}({max(1, round(r['duration_sec']/60))}分/均{r['avg_sec']}s)"
+                for r in top_ch[:4]
+            )
+            extra_lines.append(f"- 章节耗时 Top：{ch_brief}")
         if q_cnt > 0:
             extra_lines.append("- 发送 `/wrong queue` 即可直接批量处理网站送入的待讲错题。")
         payload["markdown"] = md.rstrip() + "\n" + "\n".join(extra_lines) + "\n"

@@ -6,6 +6,8 @@
 """
 import argparse
 import json
+import os
+import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -17,6 +19,167 @@ from study_ops import parse_today
 
 SRS_INTERVALS = {"bad": 1, "half": 3, "g1": 7, "g2": 15}
 MAX_VALID_QUESTION_SEC = 2100  # 35 分钟单题异常值上限
+
+MATH_SUB_LABELS = {"gs": "高等数学", "xd": "线性代数", "gl": "概率统计"}
+CS408_SUB_LABELS = {"ds": "数据结构", "co": "组成原理", "os": "操作系统", "cn": "计算机网络"}
+MATH_SITE_TO_PREFIX = {
+    "math_zhenti": "zhenti",
+    "lilin": "lilin",
+    "lzy24": "lzy24",
+    "lyf900": "lyf900",
+    "lilin880": "lilin880",
+    "zy1000": "zy1000",
+    "math_mocks": "mocks",
+}
+_TAXONOMY_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def resolve_site_root() -> Path:
+    raw = os.environ.get("KAOYAN_SITE_ROOT", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / "Documents" / "考研做题网站"
+
+
+def _load_taxonomy_index(site_root: Optional[Path] = None) -> Dict[str, Any]:
+    """加载数学一(81专题)与408(真题考点+老汤题单)的章节/专题映射索引（进程内缓存）。"""
+    root = (site_root or resolve_site_root()).resolve()
+    cache_key = str(root)
+    if cache_key in _TAXONOMY_CACHE:
+        return _TAXONOMY_CACHE[cache_key]
+
+    math_topics: Dict[str, Dict[str, Any]] = {}
+    math_tags: Dict[str, List[str]] = {}
+    cs_zt_topics: Dict[str, Dict[str, Any]] = {}
+    cs_zt_qmeta: Dict[str, Dict[str, Any]] = {}
+    cs_lt_packs: Dict[str, Dict[str, Any]] = {}
+    cs_lt_qmeta: Dict[str, Dict[str, Any]] = {}
+
+    hub_data = root / "数学一全库专题中枢" / "data"
+    tax_path = hub_data / "taxonomy.json"
+    tags_path = hub_data / "unified_tags.json"
+    if tax_path.is_file():
+        try:
+            for item in json.loads(tax_path.read_text(encoding="utf-8")):
+                if isinstance(item, dict) and item.get("id"):
+                    math_topics[str(item["id"])] = item
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            pass
+    if tags_path.is_file():
+        try:
+            raw_tags = json.loads(tags_path.read_text(encoding="utf-8"))
+            if isinstance(raw_tags, dict):
+                math_tags = raw_tags
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            pass
+
+    cs_root = root / "408真题墙"
+    legacy_path = cs_root / "src" / "legacy_meta.json"
+    if legacy_path.is_file():
+        try:
+            legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
+            for item in legacy.get("topics") or []:
+                if isinstance(item, dict) and item.get("id"):
+                    cs_zt_topics[str(item["id"])] = item
+            qm = legacy.get("questionMeta")
+            if isinstance(qm, dict):
+                cs_zt_qmeta = qm
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            pass
+
+    lt_path = cs_root / "data" / "laotang-bank.js"
+    if lt_path.is_file():
+        try:
+            lt_raw = lt_path.read_text(encoding="utf-8")
+            eq_idx = lt_raw.find("=")
+            if eq_idx != -1:
+                lt_json = lt_raw[eq_idx + 1:].strip().rstrip(";")
+                lt_obj = json.loads(lt_json)
+                for pk in lt_obj.get("packs") or []:
+                    if isinstance(pk, dict) and pk.get("id"):
+                        cs_lt_packs[str(pk["id"])] = pk
+                for q in lt_obj.get("questions") or []:
+                    if isinstance(q, dict) and q.get("id"):
+                        cs_lt_qmeta[str(q["id"])] = {
+                            "p": str(q.get("p") or ""),
+                            "sub": str(q.get("sub") or ""),
+                            "t": str(q.get("t") or ""),
+                            "z": str(q.get("z") or ""),
+                        }
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            pass
+
+    idx = {
+        "math_topics": math_topics,
+        "math_tags": math_tags,
+        "cs_zt_topics": cs_zt_topics,
+        "cs_zt_qmeta": cs_zt_qmeta,
+        "cs_lt_packs": cs_lt_packs,
+        "cs_lt_qmeta": cs_lt_qmeta,
+    }
+    _TAXONOMY_CACHE[cache_key] = idx
+    return idx
+
+
+def _resolve_event_taxonomy(ev: Dict[str, Any], tax_idx: Dict[str, Any]) -> Dict[str, str]:
+    """将单条刷题事件解析为 (subject, module, chapter, topic_id, topic) 用于耗时账本汇总。"""
+    subj = str(ev.get("subject") or "")
+    site_id = str(ev.get("site_id") or "")
+    site_label = str(ev.get("site_label") or subj or "未分类")
+    qid = str(ev.get("qid") or "")
+
+    if subj == "数学一":
+        prefix = MATH_SITE_TO_PREFIX.get(site_id, "")
+        tids = tax_idx["math_tags"].get(f"{prefix}::{qid}") if prefix else None
+        if tids:
+            t = tax_idx["math_topics"].get(tids[0])
+            if t:
+                mod = MATH_SUB_LABELS.get(str(t.get("sub") or ""), "数学一")
+                ch_no = t.get("ch_no", "")
+                ch_name = str(t.get("ch") or "")
+                return {
+                    "subject": subj,
+                    "module": mod,
+                    "chapter": f"第 {ch_no} 章 · {ch_name}" if ch_no != "" else ch_name,
+                    "topic_id": str(t.get("id") or ""),
+                    "topic": f"{t.get('code', '')} {t.get('name', '')}".strip(),
+                }
+        return {"subject": subj, "module": "数学一", "chapter": site_label, "topic_id": "", "topic": site_label}
+
+    if subj == "408":
+        qm = tax_idx["cs_zt_qmeta"].get(qid)
+        lq = None if qm else tax_idx["cs_lt_qmeta"].get(qid)
+        if not qm and lq and lq.get("z"):
+            qm = tax_idx["cs_zt_qmeta"].get(lq["z"])
+        if qm:
+            tids = qm.get("topics") or []
+            t = tax_idx["cs_zt_topics"].get(tids[0]) if tids else None
+            if t:
+                mod = CS408_SUB_LABELS.get(str(t.get("subject") or qm.get("subject") or ""), "408")
+                return {
+                    "subject": subj,
+                    "module": mod,
+                    "chapter": f"第 {t.get('chapter', '')} 章 · {t.get('chapterName', '')}",
+                    "topic_id": str(t.get("id") or ""),
+                    "topic": str(t.get("name") or ""),
+                }
+            mod = CS408_SUB_LABELS.get(str(qm.get("subject") or ""), "408")
+            return {"subject": subj, "module": mod, "chapter": f"{mod}（未分章）", "topic_id": "", "topic": f"{mod}（未分考点）"}
+        if lq:
+            pk = tax_idx["cs_lt_packs"].get(lq.get("p") or "")
+            mod = CS408_SUB_LABELS.get(str((pk or {}).get("sub") or lq.get("sub") or ""), "408")
+            if pk:
+                clean_t = re.sub(r"^(专项训练|专项练习)[：:]\s*", "", str(pk.get("t") or ""))
+                return {
+                    "subject": subj,
+                    "module": mod,
+                    "chapter": str(pk.get("ch") or f"{mod}·老汤专项"),
+                    "topic_id": str(pk.get("id") or ""),
+                    "topic": clean_t or str(pk.get("ch") or mod),
+                }
+        return {"subject": subj, "module": "408", "chapter": site_label, "topic_id": "", "topic": site_label}
+
+    return {"subject": subj or site_label, "module": subj or site_label, "chapter": site_label, "topic_id": "", "topic": site_label}
 
 
 def infer_time_budget_sec(subject: str, title: str = "", qid: str = "") -> int:
@@ -269,6 +432,52 @@ def load_wall_store(obsidian_root: Path) -> Dict[str, Dict[str, Any]]:
         parsed = _read_store_payload(fp)
         if parsed is not None:
             result[key] = parsed
+
+    # Merge timed Math 1 zhenti logs recorded inside 数学一全库专题中枢 (math1_hub_unified_meta_v1.json)
+    hub_fp = ws / "math1_hub_unified_meta_v1.json"
+    if hub_fp.exists():
+        hub_meta = _read_store_payload(hub_fp)
+        z_logs = hub_meta.get("zhentiLogs") if isinstance(hub_meta, dict) else None
+        if isinstance(z_logs, list) and z_logs:
+            zt_state = result.setdefault("math1_wall_301_state_v1", {"marks": {}, "logs": {}, "notes": {}})
+            logs_obj = zt_state.get("logs")
+            if not isinstance(logs_obj, dict):
+                logs_obj = {}
+                zt_state["logs"] = logs_obj
+            existing_ids = set()
+            existing_sigs = set()
+            for qid, arr in logs_obj.items():
+                if not isinstance(arr, list):
+                    continue
+                for e in arr:
+                    if not isinstance(e, dict):
+                        continue
+                    if e.get("id"):
+                        existing_ids.add(str(e["id"]))
+                    existing_sigs.add((qid, str(e.get("date") or ""), int(e.get("ts") or 0) // 1000))
+            for entry in z_logs:
+                if not isinstance(entry, dict):
+                    continue
+                qid = str(entry.get("qid") or "").strip()
+                if not qid:
+                    continue
+                eid = str(entry.get("id") or "")
+                sig = (qid, str(entry.get("date") or ""), int(entry.get("ts") or 0) // 1000)
+                if (eid and eid in existing_ids) or sig in existing_sigs:
+                    continue
+                if eid:
+                    existing_ids.add(eid)
+                existing_sigs.add(sig)
+                logs_obj.setdefault(qid, []).append({
+                    "id": eid,
+                    "res": entry.get("status") or entry.get("res") or "",
+                    "status": entry.get("status") or entry.get("res") or "",
+                    "date": entry.get("date") or "",
+                    "ts": entry.get("ts"),
+                    "durationSec": entry.get("durationSec") or 0,
+                    "title": entry.get("label") or qid,
+                    "note": entry.get("note") or "",
+                })
     return result
 
 
@@ -633,9 +842,21 @@ def summarize_web_activity(
             "weak_signals": [],
             "pending_wrong_queue": {"count": 0, "items": []},
             "recent_paper_attempts": [],
+            "time_ledger": {
+                "period_by_chapter": [],
+                "period_by_topic": [],
+                "overall_by_chapter": [],
+                "overall_by_topic": [],
+                "overall_duration_sec": 0,
+                "overall_timed_attempts": 0,
+                "overall_avg_sec": 0,
+                "overall_overtime_count": 0,
+                "overall_overtime_ok_count": 0,
+            },
         }
 
     store = load_wall_store(obsidian_root)
+    tax_idx = _load_taxonomy_index()
     period_attempts = 0
     period_ok = 0
     period_half = 0
@@ -655,6 +876,75 @@ def summarize_web_activity(
     overtime_ok_items: List[Dict[str, Any]] = []
     period_timed = 0
 
+    period_ch_buckets: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    period_tp_buckets: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
+    overall_ch_buckets: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    overall_tp_buckets: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
+    overall_dur_total = 0
+    overall_timed_total = 0
+    overall_ot_total = 0
+    overall_ot_ok_total = 0
+
+    def _acc_ledger(ch_map: Dict, tp_map: Dict, info: Dict[str, str], res: str, weight: int, ot_eval: Dict[str, Any]) -> None:
+        ck = (info["subject"], info["module"], info["chapter"])
+        cb = ch_map.setdefault(ck, {
+            "subject": info["subject"],
+            "module": info["module"],
+            "chapter": info["chapter"],
+            "attempts": 0,
+            "ok": 0,
+            "half": 0,
+            "bad": 0,
+            "duration_sec": 0,
+            "timed_attempts": 0,
+            "overtime_count": 0,
+            "overtime_ok_count": 0,
+        })
+        tk = (info["subject"], info["module"], info["chapter"], info["topic_id"] or info["topic"])
+        tb = tp_map.setdefault(tk, {
+            "subject": info["subject"],
+            "module": info["module"],
+            "chapter": info["chapter"],
+            "topic_id": info["topic_id"],
+            "topic": info["topic"],
+            "attempts": 0,
+            "ok": 0,
+            "half": 0,
+            "bad": 0,
+            "duration_sec": 0,
+            "timed_attempts": 0,
+            "overtime_count": 0,
+            "overtime_ok_count": 0,
+        })
+        for b in (cb, tb):
+            b["attempts"] += weight
+            if res == "ok":
+                b["ok"] += weight
+            elif res == "half":
+                b["half"] += weight
+            elif res == "bad":
+                b["bad"] += weight
+            if ot_eval["valid"]:
+                b["duration_sec"] += ot_eval["sec"]
+                b["timed_attempts"] += 1
+                if ot_eval["overtime"]:
+                    b["overtime_count"] += 1
+                    if res == "ok":
+                        b["overtime_ok_count"] += 1
+
+    def _finalize_ledger(bucket_map: Dict) -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        for b in bucket_map.values():
+            att = b["attempts"]
+            timed = b["timed_attempts"]
+            row = dict(b)
+            row["accuracy_pct"] = round(b["ok"] / att * 100.0, 1) if att else 0.0
+            row["avg_sec"] = round(b["duration_sec"] / timed) if timed else 0
+            row["overtime_rate_pct"] = round(b["overtime_count"] / timed * 100.0, 1) if timed else 0.0
+            rows.append(row)
+        rows.sort(key=lambda x: (-x["duration_sec"], -x["attempts"], x["subject"], x["module"], x["chapter"]))
+        return rows
+
     for storage_key, state in store.items():
         meta = SITE_META[storage_key]
         subj = meta["subject"]
@@ -663,17 +953,28 @@ def summarize_web_activity(
 
         s_att = s_ok = s_half = s_bad = s_dur = s_timed = s_ot_ok = 0
         for ev in events:
+            weight = int(ev.get("question_count") or 1)
+            raw_dur = int(ev.get("duration_sec") or 0)
+            ot_eval = evaluate_overtime(subj, raw_dur, ev.get("title", ""), ev.get("qid", ""))
+            res = ev["res"]
+            tax_info = _resolve_event_taxonomy(ev, tax_idx)
+            _acc_ledger(overall_ch_buckets, overall_tp_buckets, tax_info, res, weight, ot_eval)
+            if ot_eval["valid"]:
+                overall_dur_total += ot_eval["sec"]
+                overall_timed_total += 1
+                if ot_eval["overtime"]:
+                    overall_ot_total += 1
+                    if res == "ok":
+                        overall_ot_ok_total += 1
+
             ev_day = ev.get("date")
             if ev_day is None or not (start_day <= ev_day <= end_day):
                 continue
-            weight = int(ev.get("question_count") or 1)
+            _acc_ledger(period_ch_buckets, period_tp_buckets, tax_info, res, weight, ot_eval)
             s_att += weight
-            raw_dur = int(ev.get("duration_sec") or 0)
-            ot_eval = evaluate_overtime(subj, raw_dur, ev.get("title", ""), ev.get("qid", ""))
             if ot_eval["valid"]:
                 s_dur += raw_dur
                 s_timed += 1
-            res = ev["res"]
             if res == "ok":
                 s_ok += weight
                 if ot_eval["overtime"]:
@@ -684,6 +985,8 @@ def summarize_web_activity(
                         "site_label": meta["label"],
                         "qid": ev["qid"],
                         "title": ev["title"],
+                        "chapter": tax_info["chapter"],
+                        "topic": tax_info["topic"],
                         "duration_sec": raw_dur,
                         "budget_sec": ot_eval["budget_sec"],
                         "date": ev_day.isoformat(),
@@ -826,6 +1129,17 @@ def summarize_web_activity(
             ],
         },
         "recent_paper_attempts": paper_attempts[:10],
+        "time_ledger": {
+            "period_by_chapter": _finalize_ledger(period_ch_buckets),
+            "period_by_topic": _finalize_ledger(period_tp_buckets),
+            "overall_by_chapter": _finalize_ledger(overall_ch_buckets),
+            "overall_by_topic": _finalize_ledger(overall_tp_buckets),
+            "overall_duration_sec": overall_dur_total,
+            "overall_timed_attempts": overall_timed_total,
+            "overall_avg_sec": round(overall_dur_total / overall_timed_total) if overall_timed_total else 0,
+            "overall_overtime_count": overall_ot_total,
+            "overall_overtime_ok_count": overall_ot_ok_total,
+        },
     }
 
 
@@ -886,6 +1200,21 @@ def render_today_web_practice_section(summary: Dict[str, Any]) -> str:
         )
     due_cnt = int(overall.get("due") or 0)
     q_cnt = int((summary.get("pending_wrong_queue") or {}).get("count") or 0)
+    ch_rows = [
+        r for r in ((summary.get("time_ledger") or {}).get("period_by_chapter") or [])
+        if int(r.get("duration_sec") or 0) > 0
+    ]
+    if ch_rows:
+        ch_parts = []
+        for r in ch_rows[:6]:
+            avg_s = _fmt_sec_short(int(r.get("avg_sec") or 0))
+            ot_n = int(r.get("overtime_count") or 0)
+            ch_parts.append(
+                f"{r['module']}·{r['chapter']} {_fmt_duration(int(r['duration_sec']))}"
+                + (f"/均{avg_s}" if avg_s else "")
+                + (f"/超时{ot_n}" if ot_n else "")
+            )
+        lines.append(f"- 今日章节耗时分布：{'；'.join(ch_parts)}")
     if due_cnt or q_cnt:
         lines.append(f"- 网站当前待办：到期复刷 **{due_cnt}** 题 · 待讲错题队列 **{q_cnt}** 题")
     return "\n".join(lines)
@@ -921,6 +1250,35 @@ def render_recap_web_section(summary: Dict[str, Any]) -> str:
         lines.append(
             f"- {subj}：{info['attempts']} 题（🟢{info['ok']} / 🟡{info['half']} / 🔴{info['bad']}，正确率 {s_acc:.1f}%{tail}）"
         )
+    ledger = summary.get("time_ledger") or {}
+    ch_rows = [r for r in (ledger.get("period_by_chapter") or []) if int(r.get("duration_sec") or 0) > 0]
+    if ch_rows:
+        lines.extend([
+            "",
+            "### 章节耗时与控速分布（周期 Top 10）",
+            "| 科目 / 模块 | 章节 | 累计耗时 | 计时题次 | 单题均时 | 正确率 | 超时率（做对超时） |",
+            "|---|---|---:|---:|---:|---:|---:|",
+        ])
+        for r in ch_rows[:10]:
+            ot_txt = f"{r['overtime_rate_pct']:.0f}% ({r['overtime_count']}次" + (f", 对但慢{r['overtime_ok_count']}" if r.get("overtime_ok_count") else "") + ")"
+            lines.append(
+                f"| {r['subject']} · {r['module']} | {r['chapter']} | {_fmt_duration(int(r['duration_sec']))} | "
+                f"{r['timed_attempts']} | {_fmt_sec_short(int(r['avg_sec'])) or '—'} | {r['accuracy_pct']:.1f}% | {ot_txt} |"
+            )
+    tp_rows = [r for r in (ledger.get("period_by_topic") or []) if int(r.get("duration_sec") or 0) > 0 and r.get("topic")]
+    if tp_rows:
+        lines.extend([
+            "",
+            "### 专题耗时 Top 8（按投入时长）",
+            "| 科目 | 专题 / 考点 | 累计耗时 | 单题均时 | 正确率 | 超时 |",
+            "|---|---|---:|---:|---:|---:|",
+        ])
+        for r in tp_rows[:8]:
+            ot_txt = f"{r['overtime_count']}次" + (f" (对但慢{r['overtime_ok_count']})" if r.get("overtime_ok_count") else "") if r.get("overtime_count") else "0"
+            lines.append(
+                f"| {r['subject']} · {r['module']} | {r['topic']} | {_fmt_duration(int(r['duration_sec']))} | "
+                f"{_fmt_sec_short(int(r['avg_sec'])) or '—'} | {r['accuracy_pct']:.1f}% | {ot_txt} |"
+            )
     return "\n".join(lines)
 
 

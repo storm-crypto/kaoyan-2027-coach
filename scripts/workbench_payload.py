@@ -15,6 +15,7 @@ from metaskill_index import group_due_by_cluster, load_index
 from metaskill_browser import build_metaskills
 from open_in_obsidian import build_uris, find_vault_root
 from textbook_progress import build_plan_items, load_week_textbook_rows, week_plan_path
+from wall_store_bridge import has_web_suite_data, summarize_web_activity
 
 
 def read_text(path):
@@ -78,10 +79,15 @@ def collect_review_groups(root, today, cards, focus):
             # 先反复失分和现有重点，再看薄弱/超期；不估算不存在的提分收益。
             priority = (bool(failed), focused, bool(weak), overdue)
             members = sorted(members, key=lambda card: (-card["recent_failures"], card["status"] == "会", -(card["overdue_days"] or 0), card["path"]))
+            status_counts = dict(Counter(card["status"] for card in members))
             groups.append({
                 "subject": subject, "chapter": members[0]["chapter"],
                 "count": len(members), "cluster_id": group["cluster_id"],
                 "reasons": reasons, "priority": priority,
+                "status_counts": status_counts,
+                "has_failed": bool(failed),
+                "has_weak": bool(weak),
+                "max_overdue": overdue,
                 "cards": [{
                     "topic": card["topic"], "question_id": card["question_id"],
                     "status": card["status"], "last_review": card["last_review_at"],
@@ -150,10 +156,76 @@ def build_workbench(root, today, cards, archive, logs):
     updated = archive.get("latest_archive_update", "-")
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", updated) and updated < (today - timedelta(days=7)).isoformat():
         warnings.append(f"档案更新于 {updated}；其中的聚焦问题可能已过时。")
+    web_time_ledger = {
+        "available": False,
+        "period_duration_sec": 0,
+        "period_timed_attempts": 0,
+        "period_avg_sec": 0,
+        "period_overtime_ok_count": 0,
+        "overall_duration_sec": 0,
+        "overall_timed_attempts": 0,
+        "overall_avg_sec": 0,
+        "overall_overtime_count": 0,
+        "overall_overtime_ok_count": 0,
+        "period_by_chapter": [],
+        "period_by_topic": [],
+        "overall_by_chapter": [],
+        "overall_by_topic": [],
+    }
+    web_overview = {
+        "available": False,
+        "recent_7d_attempts": 0,
+        "recent_7d_duration_sec": 0,
+        "overall_done": 0,
+        "overall_solid": 0,
+        "overall_due": 0,
+        "pending_wrong_queue_count": 0,
+        "site_url": "http://127.0.0.1:8790/index.html",
+    }
+    if has_web_suite_data(root):
+        ws_30d = summarize_web_activity(root, today - timedelta(days=29), today, today=today, due_limit=5)
+        ws_7d = summarize_web_activity(root, today - timedelta(days=6), today, today=today, due_limit=5)
+        tl = ws_30d.get("time_ledger") or {}
+        pt = ws_30d.get("period_totals") or {}
+        pt7 = ws_7d.get("period_totals") or {}
+        ov = ws_30d.get("overall") or {}
+        web_time_ledger = {
+            "available": True,
+            "period_duration_sec": int(pt.get("duration_sec") or 0),
+            "period_timed_attempts": int(pt.get("timed_attempts") or 0),
+            "period_avg_sec": int(pt.get("avg_sec") or 0),
+            "period_overtime_ok_count": int(pt.get("overtime_ok_count") or 0),
+            "overall_duration_sec": int(tl.get("overall_duration_sec") or 0),
+            "overall_timed_attempts": int(tl.get("overall_timed_attempts") or 0),
+            "overall_avg_sec": int(tl.get("overall_avg_sec") or 0),
+            "overall_overtime_count": int(tl.get("overall_overtime_count") or 0),
+            "overall_overtime_ok_count": int(tl.get("overall_overtime_ok_count") or 0),
+            "period_by_chapter": (tl.get("period_by_chapter") or [])[:40],
+            "period_by_topic": (tl.get("period_by_topic") or [])[:60],
+            "overall_by_chapter": (tl.get("overall_by_chapter") or [])[:50],
+            "overall_by_topic": (tl.get("overall_by_topic") or [])[:80],
+        }
+        web_overview = {
+            "available": True,
+            "recent_7d_attempts": int(pt7.get("attempts") or 0),
+            "recent_7d_duration_sec": int(pt7.get("duration_sec") or 0),
+            "overall_done": int(ov.get("done") or 0),
+            "overall_solid": int(ov.get("solid") or 0),
+            "overall_due": int(ov.get("due") or 0),
+            "pending_wrong_queue_count": int((ws_30d.get("pending_wrong_queue") or {}).get("count") or 0),
+            "site_url": "http://127.0.0.1:8790/index.html",
+        }
+    card_status_counts = dict(Counter(card.get("status") or "未标注" for card in cards))
+    due_status_counts = dict(Counter(card.get("status") or "未标注" for card in cards if card.get("is_due")))
     return {
         "plan": plan, "week": week, "reviews": reviews,
         "knowledge": collect_knowledge(root, cards), "warnings": warnings,
         "metaskills": build_metaskills(root, cards, make_link),
+        "web_time_ledger": web_time_ledger,
+        "web_overview": web_overview,
+        "card_status_counts": card_status_counts,
+        "due_status_counts": due_status_counts,
+        "focus_problems": (archive.get("focus_problems") or [])[:5],
         "archive_link": make_link(root / "我的学习者档案.md", root),
         "closing": {
             "log_link": make_link(log["path"] if log else log_path_for(root, today), root),

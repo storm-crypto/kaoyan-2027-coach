@@ -15,7 +15,7 @@ from metaskill_index import group_due_by_cluster, load_index
 from metaskill_browser import build_metaskills
 from open_in_obsidian import build_uris, find_vault_root
 from textbook_progress import build_plan_items, load_week_textbook_rows, week_plan_path
-from wall_store_bridge import has_web_suite_data, summarize_web_activity
+from wall_store_bridge import has_web_suite_data, load_paper_attempts, summarize_web_activity
 
 
 def read_text(path):
@@ -215,6 +215,7 @@ def build_workbench(root, today, cards, archive, logs):
             "pending_wrong_queue_count": int((ws_30d.get("pending_wrong_queue") or {}).get("count") or 0),
             "site_url": "http://127.0.0.1:8790/index.html",
         }
+    web_scores = load_paper_attempts(root)[:12] if has_web_suite_data(root) else []
     card_status_counts = dict(Counter(card.get("status") or "未标注" for card in cards))
     due_status_counts = dict(Counter(card.get("status") or "未标注" for card in cards if card.get("is_due")))
     return {
@@ -223,6 +224,7 @@ def build_workbench(root, today, cards, archive, logs):
         "metaskills": build_metaskills(root, cards, make_link),
         "web_time_ledger": web_time_ledger,
         "web_overview": web_overview,
+        "web_scores": web_scores,
         "card_status_counts": card_status_counts,
         "due_status_counts": due_status_counts,
         "focus_problems": (archive.get("focus_problems") or [])[:5],

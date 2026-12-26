@@ -473,6 +473,12 @@ def main() -> None:
         top_ch = [r for r in (ledger.get("period_by_chapter") or []) if int(r.get("duration_sec") or 0) > 0][:5]
         if not top_ch:
             top_ch = [r for r in (ledger.get("overall_by_chapter") or []) if int(r.get("duration_sec") or 0) > 0][:5]
+        from sync_site_scores import existing_synced_score_ids
+        synced_score_ids = existing_synced_score_ids(obsidian_root)
+        unsynced_web_scores = [
+            p for p in web_summary["recent_paper_attempts"]
+            if p.get("id") and str(p["id"]) not in synced_score_ids
+        ]
         payload["web_suite"] = {
             "recent_7d_attempts": w_att,
             "recent_7d_duration_sec": w_dur,
@@ -486,6 +492,7 @@ def main() -> None:
             "pending_wrong_queue_count": q_cnt,
             "pending_wrong_queue": web_summary["pending_wrong_queue"]["items"],
             "recent_paper_attempts": len(web_summary["recent_paper_attempts"]),
+            "unsynced_web_scores_count": len(unsynced_web_scores),
         }
         dur_tail = ""
         if w_dur > 0:
@@ -505,6 +512,8 @@ def main() -> None:
             extra_lines.append(f"- 章节耗时 Top：{ch_brief}")
         if q_cnt > 0:
             extra_lines.append("- 发送 `/wrong queue` 即可直接批量处理网站送入的待讲错题。")
+        if unsynced_web_scores:
+            extra_lines.append(f"- 检测到 {len(unsynced_web_scores)} 条未同步的网站套卷成绩，发送 `/score sync` 可一键入账至 `成绩记录/` 与档案。")
         payload["markdown"] = md.rstrip() + "\n" + "\n".join(extra_lines) + "\n"
 
     print(json.dumps(payload, ensure_ascii=False, indent=2))

@@ -503,6 +503,30 @@ def render_progress(payload, statistics_href):
     )
 
     out += _render_subject_gap_cards(payload)
+
+    web_scores = data.get('web_scores') or []
+    if web_scores:
+        sc_rows = []
+        for s in web_scores[:8]:
+            secs = s.get('sections') or []
+            sec_pills = ''.join(
+                f'<span class="badge" style="margin:2px 4px 2px 0">{esc(x.get("name", ""))} {int(x.get("correct") or 0)}/{int(x.get("total") or 0)}题 · {_fmt_num(x.get("score"))}/{_fmt_num(x.get("maxScore") if x.get("maxScore") is not None else x.get("max_score"))}分</span>'
+                for x in secs
+            )
+            sc_rows.append(
+                f'<div class="task-row" style="flex-direction:column;align-items:stretch;gap:6px">'
+                f'<div class="sg-head"><span>{_subject_chip(s.get("subject", ""))} <strong>{esc(s.get("paper") or "未命名套卷")}</strong> <small class="muted">第{int(s.get("round") or 1)}刷 · {esc(s.get("date", ""))}</small></span>'
+                f'<span class="sg-score"><strong>{_fmt_num(s.get("score"))}</strong> <small>/ {_fmt_num(s.get("max_score"))} 分（对 {int(s.get("correct") or 0)}/{int(s.get("total") or 0)} 题）</small></span></div>'
+                f'{f"<div>{sec_pills}</div>" if sec_pills else ""}'
+                f'</div>'
+            )
+        out += (
+            '<section class="card-block"><div class="section-heading"><h3>🏆 11408 网站套卷成绩登记明细</h3>'
+            '<a class="button" href="http://127.0.0.1:8790/index.html#scoreCenter" target="_blank" rel="noopener">查看完整成绩册 ↗</a></div>'
+            + ''.join(sc_rows)
+            + '<div class="actions">' + command('/score sync', '复制 /score sync 同步指令') + '</div></section>'
+        )
+
     out += _render_web_time_ledger(data.get('web_time_ledger'))
 
     out += '<section class="card-block"><h3>教材推进</h3>'

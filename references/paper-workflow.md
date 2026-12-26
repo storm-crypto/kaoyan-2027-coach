@@ -2,6 +2,16 @@
 
 Muse 负责判定错误类型、选疗程和解释趋势；脚本只关联结构化记录、计算与读写。
 
+## 11408 刷题网站成绩自动联动（`/score sync`）
+
+```sh
+python3 scripts/sync_site_scores.py "$OBSIDIAN_ROOT" --apply --rebuild-desk
+```
+
+- 11408 五大考卷站（数学一真题、数学一模拟卷、408 真题、政治真题、英语一真题）的「🏆 成绩登记册」保存在 `学习数据/wall_store/kaoyan_exam_scores_v1.json` 并镜像至 `学习数据/paper_attempts/`。
+- 开启 `8790` 本地服务时，网站每次点击「💾 保存成绩登记」会**自动触发** `sync_site_scores.py --apply --id <id> --rebuild-desk`，实时写入 `成绩记录/[科目]/`（含标准 frontmatter 细分字段与 `## 板块正确数与得分明细` 表格）、自动关联同卷错题卡、同步更新 `我的学习者档案.md` 成绩追踪表并刷新 `/desk` 工作台。
+- 若离线登记或需批量补齐，执行 `/score sync`（调用 `sync_site_scores.py --apply`）按 `site_score_id` 幂等补录，不重复生成文件。
+
 ## `/wrong` → `/score` 自动关联
 
 - 新卡归档时传 `--question-number`；数学卡片可保存 1–23（容纳旧制），408 为 1–47。写成绩时统一调用 `_question_limit(subject, paper, paper_type, section)`：整卷模拟上限 22，真题明确年份 ≤2020 时上限 23，其他真题上限 22；选填旧制上限 14，其他上限 16；408 整卷上限 47。手动错题、考点参数与自动关联使用相同规则。

@@ -84,7 +84,7 @@ Kaoyan_2027_Prep/
 | `/plan_today [时长]` | AI 决策今日计划（聚合错题到期 + 网站到期/待讲队列 + 突破单 + 昨日完成率），落盘并生成碎片/刷题清单 | [planning-and-recap.md](references/planning-and-recap.md) | `get_plan_context.py`、`check_breakthrough_triggers.py`、`manage_breakthrough.py`、`plan_ops.py`、`build_fragment_cards.py` |
 | `/plan_week [时长]` | 读取周级事实数据并由 AI 决策生成 `周计划/YYYY-Www.md` | [planning-and-recap.md](references/planning-and-recap.md)、[weekly-context.md](references/weekly-context.md) | `get_weekly_context.py` |
 | `/progress [补充信息]` | 自动扫描今日笔记 + 错题 + **11 站网页刷题流水**，向用户只追问缺失时长/成绩/明日计划后写入日志 | [planning-and-recap.md](references/planning-and-recap.md)、[web-suite-bridge.md](references/web-suite-bridge.md) | `wall_store_bridge.py`、`log_progress.py`、`update_textbook_progress.py` |
-| `/score [科目]` | 记录整卷成绩或数学选填专项，自动关联同卷错题卡（支持自动导入网站 `paper_attempts/`） | [paper-workflow.md](references/paper-workflow.md) | `record_paper_score.py`、`analyze_paper.py` |
+| `/score [科目\|sync]` | 记录整卷成绩或数学选填专项，自动关联同卷错题卡；传 `sync` 时将 11408 网站登记的五大考卷成绩一键同步至 `成绩记录/` 与档案（8790 服务在线时交卷即自动同步） | [paper-workflow.md](references/paper-workflow.md) | `record_paper_score.py`、`sync_site_scores.py`、`analyze_paper.py` |
 | `/paper [科目] [卷子]` | 双模式套卷深复盘：未复盘走 `analyze` 生成失分账本与口诀清单；已复盘走 `review` 逐题二刷 | [paper-workflow.md](references/paper-workflow.md) | `build_paper_report.py`、`update_card.py`、`manage_breakthrough.py` |
 | `/recap [week\|month]` | 周/月全科复盘（含笔记×错题交叉对照 + 网站刷题活跃与到期汇总） | [planning-and-recap.md](references/planning-and-recap.md) | `build_recap.py` |
 | `/grill [json\|latest]` | 导入 Gemini Voyager 408 章节拷打记录，生成章节掌握报告并回写知识地图 | [planning-and-recap.md](references/planning-and-recap.md) | `import_chapter_grill.py` |

@@ -496,24 +496,70 @@ def load_wrong_queue(obsidian_root: Path) -> List[Dict[str, Any]]:
 def load_paper_attempts(obsidian_root: Path, start_day: Optional[date] = None,
                         end_day: Optional[date] = None) -> List[Dict[str, Any]]:
     pa_dir = _study_data_dir(obsidian_root) / "paper_attempts"
-    if not pa_dir.exists():
-        return []
     out: List[Dict[str, Any]] = []
-    for fp in sorted(pa_dir.glob("*.json"), reverse=True):
-        try:
-            obj = json.loads(fp.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if not isinstance(obj, dict):
-            continue
-        ev_day = parse_event_date(obj.get("date") or obj.get("submitted_at"))
-        if start_day and ev_day and ev_day < start_day:
-            continue
-        if end_day and ev_day and ev_day > end_day:
-            continue
-        obj = dict(obj)
-        obj["_file"] = fp.name
-        out.append(obj)
+    seen_ids = set()
+
+    # 1. Load unified 5-exam score book (wall_store/kaoyan_exam_scores_v1.json)
+    sc_fp = _study_data_dir(obsidian_root) / "wall_store" / "kaoyan_exam_scores_v1.json"
+    if sc_fp.exists():
+        sc_payload = _read_store_payload(sc_fp)
+        records = sc_payload.get("records") if isinstance(sc_payload, dict) else (sc_payload if isinstance(sc_payload, list) else [])
+        for rec in (records or []):
+            if not isinstance(rec, dict):
+                continue
+            ev_day = parse_event_date(rec.get("date") or rec.get("updatedAt"))
+            if start_day and ev_day and ev_day < start_day:
+                continue
+            if end_day and ev_day and ev_day > end_day:
+                continue
+            rid = str(rec.get("id") or "")
+            if rid:
+                seen_ids.add(rid)
+            out.append({
+                "id": rid,
+                "site_id": rec.get("siteId", ""),
+                "subject": rec.get("subject", ""),
+                "paper_type": rec.get("paperType", ""),
+                "paper_id": rec.get("paperId", ""),
+                "paper": rec.get("paperTitle", ""),
+                "date": rec.get("date", ""),
+                "round": rec.get("round", 1),
+                "timed": rec.get("timed", True),
+                "elapsed_min": rec.get("elapsedMin", 0),
+                "score": rec.get("score", 0),
+                "max_score": rec.get("maxScore", 0),
+                "correct": rec.get("correct", 0),
+                "total": rec.get("total", 0),
+                "rate": rec.get("rate", 0),
+                "sections": rec.get("sections", []),
+                "sub_sections": rec.get("subSections", []),
+                "note": rec.get("note", ""),
+                "_source": "kaoyan_exam_scores_v1",
+            })
+
+    # 2. Load individual paper_attempts/*.json (deduped by id)
+    if pa_dir.exists():
+        for fp in sorted(pa_dir.glob("*.json"), reverse=True):
+            try:
+                obj = json.loads(fp.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if not isinstance(obj, dict):
+                continue
+            oid = str(obj.get("id") or "")
+            if oid and oid in seen_ids:
+                continue
+            ev_day = parse_event_date(obj.get("date") or obj.get("submitted_at"))
+            if start_day and ev_day and ev_day < start_day:
+                continue
+            if end_day and ev_day and ev_day > end_day:
+                continue
+            if oid:
+                seen_ids.add(oid)
+            obj = dict(obj)
+            obj["_file"] = fp.name
+            out.append(obj)
+    out.sort(key=lambda x: str(x.get("date") or ""), reverse=True)
     return out
 
 

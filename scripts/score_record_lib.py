@@ -87,6 +87,7 @@ RECORD_KEY_ORDER = [
     "score_translation",
     "score_short_essay",
     "score_long_essay",
+    "site_score_id",
 ]
 
 INVALID_PATH_CHARS_RE = re.compile(r'[\\/:*?"<>|]+')
@@ -221,6 +222,53 @@ def build_record_body(subject: str, data: Mapping[str, str]) -> str:
     return "\n".join(lines)
 
 
+def render_section_details_markdown(
+    section_details: Optional[Sequence[Mapping[str, object]]],
+    sub_section_details: Optional[Sequence[Mapping[str, object]]] = None,
+) -> str:
+    if not section_details:
+        return ""
+    lines = [
+        "## 板块正确数与得分明细",
+        "| 板块 | 正确数 / 总题数 | 得分 / 满分 | 得分率 |",
+        "|---|---:|---:|---:|",
+    ]
+    tot_cor = 0
+    tot_cnt = 0
+    tot_sc = 0.0
+    tot_mx = 0.0
+    for s in section_details:
+        name = str(s.get("name") or "板块")
+        cor = int(s.get("correct") or 0)
+        cnt = int(s.get("total") or 0)
+        sc = float(s.get("score") or 0)
+        mx = float(s.get("maxScore") if s.get("maxScore") is not None else (s.get("max_score") or 0))
+        tot_cor += cor
+        tot_cnt += cnt
+        tot_sc += sc
+        tot_mx += mx
+        rate = f"{(sc / mx * 100):.1f}%" if mx > 0 else "—"
+        lines.append(f"| {name} | {cor} / {cnt} | {format_number(sc)} / {format_number(mx)} | {rate} |")
+    if tot_mx > 0:
+        lines.append(
+            f"| **合计** | **{tot_cor} / {tot_cnt}** | **{format_number(tot_sc)} / {format_number(tot_mx)}** | **{(tot_sc / tot_mx * 100):.1f}%** |"
+        )
+    if sub_section_details:
+        sub_parts = []
+        for s in sub_section_details:
+            name = str(s.get("name") or "")
+            cor = int(s.get("correct") or 0)
+            cnt = int(s.get("total") or 0)
+            sc = float(s.get("score") or 0)
+            mx = float(s.get("maxScore") if s.get("maxScore") is not None else (s.get("max_score") or 0))
+            if name:
+                sub_parts.append(f"{name} {cor}/{cnt}题 · {format_number(sc)}/{format_number(mx)}分")
+        if sub_parts:
+            lines.extend(["", f"- **学科拆分**：{' ； '.join(sub_parts)}"])
+    lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 def write_score_record(
     obsidian_root: Path,
     subject: str,
@@ -234,6 +282,9 @@ def write_score_record(
     wrong_questions: Optional[Sequence[Mapping[str, object]]] = None,
     wrong_questions_mode: Optional[str] = None,
     section: str = "整卷",
+    section_details: Optional[Sequence[Mapping[str, object]]] = None,
+    sub_section_details: Optional[Sequence[Mapping[str, object]]] = None,
+    site_score_id: Optional[str] = None,
 ) -> Path:
     if section not in {'整卷', '选填'} or (section == '选填' and subject != '数学一'):
         raise ValueError('选填模式目前只支持数学一；section 须为整卷 / 选填')
@@ -270,8 +321,12 @@ def write_score_record(
         fm[field] = format_number(value)
     if wrong_questions_mode:
         fm['wrong_questions_mode'] = wrong_questions_mode
+    if site_score_id:
+        fm['site_score_id'] = str(site_score_id).strip()
 
     body = "\n" + build_record_body(subject, {key: str(value) for key, value in fm.items()}) + "\n"
+    if section_details:
+        body += render_section_details_markdown(section_details, sub_section_details)
     if wrong_questions:
         body += render_wrong_questions(list(wrong_questions))
     atomic_write(record_path, serialize_frontmatter(fm, RECORD_KEY_ORDER, body))
@@ -305,6 +360,7 @@ def parse_score_record(path: Path) -> Optional[Dict[str, object]]:
         "total_score": parse_record_numeric(fm.get("total_score")),
         "issues": str(fm.get("issues", "")).strip(),
         "note": str(fm.get("note", "")).strip(),
+        "site_score_id": str(fm.get("site_score_id", "")).strip(),
         "frontmatter": fm,
         "body": body,
         "key_order": key_order,
